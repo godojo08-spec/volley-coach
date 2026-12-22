@@ -130,8 +130,8 @@ export default async function handler(req, res) {
     const details = [titre, dateFr && `le ${dateFr}`, heure && `à ${heure}`].filter(Boolean).join(' ');
     const notifTitle = '🏐 Nouvel événement !';
     const notifBody = details
-      ? `Un nouvel événement a été ajouté (${details}) ! Les joueurs peuvent indiquer leur présence.`
-      : 'Un nouvel événement a été ajouté ! Les joueurs peuvent indiquer leur présence.';
+      ? `${details} ! Viens indiquer ta présence.`
+      : 'Un nouvel événement a été ajouté ! Viens indiquer ta présence.';
 
     // 7. Envoyer par paquets de 500 (limite FCM) et nettoyer les tokens expirés
     const messaging = getMessaging();
