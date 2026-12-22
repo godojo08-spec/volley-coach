@@ -22,7 +22,8 @@ function ensureAdminInitialized() {
 
 /**
  * Endpoint Vercel : POST /api/send-notification
- * Envoie une notification push à tous les joueurs convoqués lors de la création d'un événement.
+ * Envoie une notification push à TOUS les membres des équipes concernées
+ * (coachs, joueurs, coach + joueurs, y compris le créateur de l'événement).
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -73,11 +74,12 @@ export default async function handler(req, res) {
     }
 
     if (allowedTeamIds.length === 0) {
+      console.log('Refus : appelant non coach des équipes', uniqueTeamIds);
       return res.status(403).json({ error: 'Vous devez être coach de l’équipe pour envoyer une notification.' });
     }
 
-    // 4. Récupérer tous les joueurs convoqués (hors le coach qui crée l'événement)
-    const playerIdsSet = new Set();
+    // 4. Récupérer TOUS les membres de ces équipes (sans filtrer par rôle ni exclure le créateur)
+    const memberIdsSet = new Set();
     for (const teamId of allowedTeamIds) {
       const membresSnap = await firestore
         .collection('membres')
@@ -87,20 +89,20 @@ export default async function handler(req, res) {
 
       for (const docM of membresSnap.docs) {
         const data = docM.data();
-        const estJoueur = data.isJoueur ?? data.role === 'joueur';
-        if (estJoueur && data.utilisateurId && data.utilisateurId !== callerUid) {
-          playerIdsSet.add(data.utilisateurId);
+        if (data.utilisateurId) {
+          memberIdsSet.add(data.utilisateurId);
         }
       }
     }
 
-    const playerIds = [...playerIdsSet];
-    if (playerIds.length === 0) {
-      return res.status(200).json({ sent: 0, message: 'Aucun joueur à notifier.' });
+    const memberIds = [...memberIdsSet];
+    if (memberIds.length === 0) {
+      console.log('Aucun membre trouvé pour les équipes :', allowedTeamIds);
+      return res.status(200).json({ sent: 0, message: 'Aucun membre à notifier.' });
     }
 
-    // 5. Récupérer les tokens FCM de ces joueurs (en tableau fcmTokens pour gérer plusieurs appareils)
-    const userRefs = playerIds.map(uid => firestore.collection('utilisateurs').doc(uid));
+    // 5. Récupérer les tokens FCM de tous ces membres (tableau fcmTokens)
+    const userRefs = memberIds.map(uid => firestore.collection('utilisateurs').doc(uid));
     const userSnaps = await firestore.getAll(...userRefs);
 
     const tokenOwners = new Map();
@@ -117,6 +119,8 @@ export default async function handler(req, res) {
     }
 
     const allTokens = [...tokenOwners.keys()];
+    console.log(`Membres trouvés : ${memberIds.length} | Appareils (tokens) trouvés : ${allTokens.length}`);
+
     if (allTokens.length === 0) {
       return res.status(200).json({ sent: 0, message: 'Aucun appareil abonné aux notifications.' });
     }
@@ -126,8 +130,8 @@ export default async function handler(req, res) {
     const details = [titre, dateFr && `le ${dateFr}`, heure && `à ${heure}`].filter(Boolean).join(' ');
     const notifTitle = '🏐 Nouvel événement !';
     const notifBody = details
-      ? `Votre coach a ajouté un nouvel événement (${details}), viens indiquer ta présence !`
-      : 'Votre coach a ajouté un nouvel événement, viens indiquer ta présence !';
+      ? `Un nouvel événement a été ajouté (${details}) ! Les joueurs peuvent indiquer leur présence.`
+      : 'Un nouvel événement a été ajouté ! Les joueurs peuvent indiquer leur présence.';
 
     // 7. Envoyer par paquets de 500 (limite FCM) et nettoyer les tokens expirés
     const messaging = getMessaging();
@@ -155,6 +159,7 @@ export default async function handler(req, res) {
       response.responses.forEach((resp, idx) => {
         if (!resp.success) {
           const code = resp.error?.code;
+          console.warn(`Échec envoi FCM (${code}) :`, resp.error?.message);
           if (
             code === 'messaging/invalid-registration-token' ||
             code === 'messaging/registration-token-not-registered'
@@ -179,6 +184,7 @@ export default async function handler(req, res) {
       await Promise.all(cleanupPromises);
     }
 
+    console.log(`Notifications envoyées : ${totalSent}/${allTokens.length}`);
     return res.status(200).json({ sent: totalSent, totalTokens: allTokens.length });
   } catch (err) {
     console.error('Erreur envoi notification :', err);
