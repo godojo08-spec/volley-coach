@@ -24,9 +24,11 @@ import {
   where,
   getDocs,
   deleteDoc,
-  updateDoc
+  updateDoc,
+  arrayUnion,
+  arrayRemove
 } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { auth, db, getNotificationToken } from './firebase';
 import { mockPlayers } from './mockPlayers';
 
 import Navbar from './components/Navbar';
@@ -102,6 +104,10 @@ function App() {
   const [resetTargetEmail, setResetTargetEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
+
+  // États pour l'activation des notifications push sur cet appareil
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifMessage, setNotifMessage] = useState('');
 
   const [openMenuId, setOpenMenuId] = useState(null);
   const [showCoachStatsModal, setShowCoachStatsModal] = useState(false);
@@ -465,12 +471,101 @@ function App() {
     setShowEventModal(true);
   };
 
+  /**
+   * Demande l'autorisation au téléphone et enregistre le token FCM
+   * dans la fiche Firestore de l'utilisateur (tableau fcmTokens).
+   */
+  const handleEnableNotifications = async () => {
+    if (!user) return;
+    setNotifLoading(true);
+    setNotifMessage('');
+    try {
+      const result = await getNotificationToken();
+      if (result.error) {
+        setNotifMessage(result.error);
+      } else {
+        await setDoc(
+          doc(db, 'utilisateurs', user.uid),
+          { fcmTokens: arrayUnion(result.token) },
+          { merge: true }
+        );
+        localStorage.setItem('volleyCoachFcmToken', result.token);
+        setNotifMessage('✅ Notifications activées sur cet appareil !');
+      }
+    } catch (err) {
+      console.error('Erreur activation notifications :', err);
+      setNotifMessage('❌ Impossible d’activer les notifications pour le moment.');
+    } finally {
+      setNotifLoading(false);
+    }
+  };
+
+  /**
+   * Désactive les notifications sur l'appareil courant en retirant son token de Firestore.
+   */
+  const handleDisableNotifications = async () => {
+    if (!user) return;
+    setNotifLoading(true);
+    setNotifMessage('');
+    try {
+      const savedToken = localStorage.getItem('volleyCoachFcmToken');
+      if (savedToken) {
+        await updateDoc(doc(db, 'utilisateurs', user.uid), {
+          fcmTokens: arrayRemove(savedToken)
+        });
+        localStorage.removeItem('volleyCoachFcmToken');
+      }
+      setNotifMessage('🔕 Notifications désactivées sur cet appareil.');
+    } catch (err) {
+      console.error('Erreur désactivation notifications :', err);
+      setNotifMessage('❌ Erreur lors de la désactivation.');
+    } finally {
+      setNotifLoading(false);
+    }
+  };
+
+  /**
+   * Appelle la fonction Vercel /api/send-notification pour prévenir tous les joueurs
+   * convoqués qu'un nouvel événement vient d'être créé.
+   */
+  const sendNewEventNotification = async (eventData, eventId) => {
+    try {
+      const idToken = await user.getIdToken();
+      await fetch('/api/send-notification', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          equipeIds: eventData.equipeIds,
+          titre: eventData.titre,
+          date: eventData.date,
+          heure: eventData.heure,
+          eventId
+        })
+      });
+    } catch (err) {
+      // En local (localhost:5173), l'API Vercel n'est pas lancée : on ignore silencieusement
+      console.warn('Notification non envoyée (normal en local) :', err);
+    }
+  };
+
   const handleSaveEvent = async e => {
     e.preventDefault();
     if (!eventFormData.equipeIds || eventFormData.equipeIds.length === 0) return alert('Veuillez sélectionner au moins une équipe.');
     try {
-      if (editingEventId) await updateDoc(doc(db, 'evenements', editingEventId), { ...eventFormData });
-      else await addDoc(collection(db, 'evenements'), { ...eventFormData, createurId: user.uid, dateCreation: new Date().toISOString() });
+      if (editingEventId) {
+        await updateDoc(doc(db, 'evenements', editingEventId), { ...eventFormData });
+      } else {
+        const newEventRef = await addDoc(collection(db, 'evenements'), {
+          ...eventFormData,
+          createurId: user.uid,
+          dateCreation: new Date().toISOString()
+        });
+        // Envoi automatique des notifications push aux joueurs convoqués (sans bloquer l'interface)
+        sendNewEventNotification(eventFormData, newEventRef.id);
+      }
       setShowEventModal(false);
       setEventFormData(defaultEventState);
       setEditingEventId(null);
@@ -479,6 +574,7 @@ function App() {
       console.error(err);
     }
   };
+
 
   const handleDeleteEvent = async eventId => {
     if (window.confirm('Es-tu sûr de vouloir annuler et supprimer cet événement ?')) {
@@ -1816,6 +1912,10 @@ function App() {
               handleSaveProfile={handleSaveProfile}
               handleLogout={handleLogout}
               handleDeleteAccount={handleDeleteAccount}
+              notifLoading={notifLoading}
+              notifMessage={notifMessage}
+              handleEnableNotifications={handleEnableNotifications}
+              handleDisableNotifications={handleDisableNotifications}
             />
           )}
         </div>

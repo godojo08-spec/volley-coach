@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { User, Trash2, AlertTriangle, X } from 'lucide-react';
+import { User, Trash2, AlertTriangle, X, Bell, BellOff } from 'lucide-react';
 
 export default function ProfilView({
   messageProfil,
@@ -15,12 +15,22 @@ export default function ProfilView({
   user,
   handleSaveProfile,
   handleLogout,
-  handleDeleteAccount
+  handleDeleteAccount,
+  notifLoading,
+  notifMessage,
+  handleEnableNotifications,
+  handleDisableNotifications
 }) {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+
+  const isNotifActive =
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted' &&
+    Boolean(localStorage.getItem('volleyCoachFcmToken'));
 
   const onConfirmDelete = async () => {
     if (confirmText !== 'SUPPRIMER') return;
@@ -116,6 +126,68 @@ export default function ProfilView({
             </button>
           </form>
         )}
+      </div>
+
+      {/* NOTIFICATIONS PUSH */}
+      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 mb-6">
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div className="flex items-center gap-3">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                isNotifActive ? 'bg-green-100 text-green-600' : 'bg-indigo-50 text-indigo-600'
+              }`}
+            >
+              {isNotifActive ? <Bell size={20} /> : <BellOff size={20} />}
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-gray-800">Notifications</h2>
+              <p className="text-xs text-gray-500">
+                {isNotifActive
+                  ? 'Activées sur cet appareil'
+                  : 'Reçois une alerte dès qu’un coach crée un événement.'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {notifMessage && (
+          <div
+            className={`p-3 rounded-lg text-xs font-medium mb-3 ${
+              notifMessage.startsWith('✅')
+                ? 'bg-green-50 text-green-700 border border-green-200'
+                : notifMessage.startsWith('🔕')
+                  ? 'bg-gray-100 text-gray-700 border border-gray-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+            }`}
+          >
+            {notifMessage}
+          </div>
+        )}
+
+        {isNotifActive ? (
+          <button
+            type="button"
+            onClick={handleDisableNotifications}
+            disabled={notifLoading}
+            className="w-full py-3 rounded-xl border border-gray-200 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-colors disabled:opacity-60"
+          >
+            {notifLoading ? 'Mise à jour...' : 'Désactiver sur cet appareil'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleEnableNotifications}
+            disabled={notifLoading}
+            className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors shadow-sm disabled:opacity-60 flex items-center justify-center gap-2"
+          >
+            <Bell size={16} />
+            {notifLoading ? 'Activation...' : 'Activer les notifications'}
+          </button>
+        )}
+
+        <p className="text-[11px] text-gray-400 mt-3 leading-relaxed">
+          Sur iPhone / iPad, ajoute d’abord Volley Coach à l’écran d’accueil (Partager → Sur l’écran d’accueil) pour recevoir les alertes.
+        </p>
       </div>
 
       <button
