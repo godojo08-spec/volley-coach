@@ -239,7 +239,6 @@ function App() {
           }
 
           await fetchMesDonnees(currentUser.uid);
-          await fetchCompositions(currentUser.uid);
         } catch (err) {
           console.error('Erreur chargement profil :', err);
         } finally {
@@ -332,6 +331,13 @@ function App() {
   useEffect(() => {
     if (mesEquipes.length > 0) fetchAgenda();
   }, [mesEquipes]);
+
+  // Recharge les configurations sauvegardées (les miennes + celles des coachs de mes structures)
+  useEffect(() => {
+    if (user) {
+      fetchCompositions(user.uid, mesEquipes, mesStructures);
+    }
+  }, [user, mesEquipes, mesStructures]);
 
   const fetchAgenda = async () => {
     if (mesEquipes.length === 0) return;
@@ -1298,51 +1304,211 @@ function App() {
     setAlgoStep(3);
   };
 
-  const fetchCompositions = async uid => {
+  const chunkArray = (arr, size = 10) => {
+    const chunks = [];
+    for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
+    return chunks;
+  };
+
+  /**
+   * Charge toutes mes compositions + celles enregistrées par les autres coachs
+   * des structures où je suis moi-même coach (en équipe ou en structure).
+   * Trie mes propres configurations en premier, puis par date décroissante.
+   */
+  const fetchCompositions = async (uid = user?.uid, equipes = mesEquipes, structures = mesStructures) => {
+    if (!uid) return;
     try {
-      const qComp = query(collection(db, 'compositions'), where('createurId', '==', uid));
-      const snap = await getDocs(qComp);
-      const list = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => new Date(b.dateCreation) - new Date(a.dateCreation));
+      const mapCompos = new Map();
+
+      // 1. Toutes mes propres compositions (inclut les anciennes sans structureIds)
+      const qMine = query(collection(db, 'compositions'), where('createurId', '==', uid));
+      const snapMine = await getDocs(qMine);
+      snapMine.docs.forEach(d => mapCompos.set(d.id, { id: d.id, ...d.data() }));
+
+      // 2. Structures où je suis coach (directement ou via au moins une équipe)
+      const coachStructureIds = [
+        ...new Set([
+          ...structures.filter(s => s.isCoach).map(s => s.id),
+          ...equipes.filter(eq => eq.isCoach).map(eq => eq.structureId).filter(Boolean)
+        ])
+      ];
+
+      for (const chunk of chunkArray(coachStructureIds, 10)) {
+        const qStruct = query(
+          collection(db, 'compositions'),
+          where('structureIds', 'array-contains-any', chunk)
+        );
+        const snapStruct = await getDocs(qStruct);
+        snapStruct.docs.forEach(d => mapCompos.set(d.id, { id: d.id, ...d.data() }));
+      }
+
+      // 3. Rétrocompatibilité : anciennes compositions sans structureIds liées à mes équipes coachées
+      const coachEquipeIds = [
+        ...new Set(equipes.filter(eq => eq.isCoach).map(eq => eq.id))
+      ];
+      for (const chunk of chunkArray(coachEquipeIds, 10)) {
+        const qEq = query(
+          collection(db, 'compositions'),
+          where('equipeIds', 'array-contains-any', chunk)
+        );
+        const snapEq = await getDocs(qEq);
+        snapEq.docs.forEach(d => mapCompos.set(d.id, { id: d.id, ...d.data() }));
+      }
+
+      // 4. Tri : mes configurations en premier, puis les plus récentes
+      const list = [...mapCompos.values()].sort((a, b) => {
+        const aIsMine = a.createurId === uid ? 0 : 1;
+        const bIsMine = b.createurId === uid ? 0 : 1;
+        if (aIsMine !== bIsMine) return aIsMine - bIsMine;
+        const dateA = new Date(a.dateModification || a.dateCreation || 0).getTime();
+        const dateB = new Date(b.dateModification || b.dateCreation || 0).getTime();
+        return dateB - dateA;
+      });
+
       setCompositionsSauvegardees(list);
     } catch (err) {
       console.error('Erreur chargement compositions:', err);
     }
   };
 
+  /**
+   * Enregistre une NOUVELLE configuration dans Firestore (partagée avec les coachs des structures concernées).
+   */
   const handleSaveComposition = async ({ titre, mode, config, teams, bench }) => {
     try {
       const serializedTeams = teams.map((teamArr, idx) => ({
         nom: `Équipe ${idx + 1}`,
-        joueurs: teamArr.map(p => p || null)
+        joueurs: (teamArr || []).map(p => p || null)
       }));
-      const nomsEquipes = mesEquipes
-        .filter(eq => selectedTeamsForAlgo.includes(eq.id))
-        .map(eq => eq.nom);
+      const serializedBench = (bench || []).map(p => p || null);
 
-      await addDoc(collection(db, 'compositions'), {
-        titre: titre.trim() || `Compo ${mode} - ${new Date().toLocaleDateString('fr-FR')}`,
+      const selectedTeamsObjects = mesEquipes.filter(eq => selectedTeamsForAlgo.includes(eq.id));
+      const nomsEquipes =
+        selectedTeamsObjects.length > 0
+          ? selectedTeamsObjects.map(eq => eq.nom)
+          : loadedComposition?.nomsEquipes || [];
+
+      const structureIds = [
+        ...new Set(
+          selectedTeamsObjects.length > 0
+            ? selectedTeamsObjects.map(eq => eq.structureId).filter(Boolean)
+            : loadedComposition?.structureIds || []
+        )
+      ];
+
+      const nomsStructures = [
+        ...new Set(
+          selectedTeamsObjects.length > 0
+            ? selectedTeamsObjects.map(eq => eq.nomStructure).filter(Boolean)
+            : loadedComposition?.nomsStructures || []
+        )
+      ];
+
+      const createurNom = prenom || nom ? `${prenom} ${nom}`.trim() : user.email;
+      const dateCreation = new Date().toISOString();
+      const cleanTitre = titre.trim() || `Compo ${mode} - ${new Date().toLocaleDateString('fr-FR')}`;
+
+      const docRef = await addDoc(collection(db, 'compositions'), {
+        titre: cleanTitre,
         mode,
         config,
         teamsData: serializedTeams,
-        bench: bench || [],
+        bench: serializedBench,
         equipeIds: selectedTeamsForAlgo,
         nomsEquipes,
+        structureIds,
+        nomsStructures,
         createurId: user.uid,
-        dateCreation: new Date().toISOString()
+        createurNom,
+        dateCreation
       });
-      await fetchCompositions(user.uid);
-      return true;
+
+      await fetchCompositions(user.uid, mesEquipes, mesStructures);
+
+      const newLoaded = {
+        id: docRef.id,
+        titre: cleanTitre,
+        teams: teams.map(t => [...t]),
+        bench: [...serializedBench],
+        createurId: user.uid,
+        createurNom,
+        nomsEquipes,
+        structureIds,
+        nomsStructures,
+        dateCreation,
+        modifieParNom: null,
+        dateModification: null
+      };
+      setLoadedComposition(newLoaded);
+      return newLoaded;
     } catch (err) {
       console.error('Erreur sauvegarde composition:', err);
-      return false;
+      return null;
+    }
+  };
+
+  /**
+   * Met à jour une configuration existante (sans écraser son auteur initial createurId / createurNom).
+   */
+  const handleUpdateComposition = async ({ id, titre, mode, config, teams, bench }) => {
+    try {
+      const serializedTeams = teams.map((teamArr, idx) => ({
+        nom: `Équipe ${idx + 1}`,
+        joueurs: (teamArr || []).map(p => p || null)
+      }));
+      const serializedBench = (bench || []).map(p => p || null);
+      const modifieParNom = prenom || nom ? `${prenom} ${nom}`.trim() : user.email;
+      const dateModification = new Date().toISOString();
+      const cleanTitre = titre.trim() || loadedComposition?.titre || `Compo ${mode}`;
+
+      const updatePayload = {
+        titre: cleanTitre,
+        mode,
+        config,
+        teamsData: serializedTeams,
+        bench: serializedBench,
+        modifieParId: user.uid,
+        modifieParNom,
+        dateModification
+      };
+
+      // Met à jour structureIds/nomsEquipes si une ancienne composition ne les avait pas encore
+      if (!loadedComposition?.structureIds || loadedComposition.structureIds.length === 0) {
+        const selectedTeamsObjects = mesEquipes.filter(eq => selectedTeamsForAlgo.includes(eq.id));
+        const fallbackStructIds = [...new Set(selectedTeamsObjects.map(eq => eq.structureId).filter(Boolean))];
+        if (fallbackStructIds.length > 0) {
+          updatePayload.structureIds = fallbackStructIds;
+          updatePayload.nomsStructures = [...new Set(selectedTeamsObjects.map(eq => eq.nomStructure).filter(Boolean))];
+        }
+        if (selectedTeamsObjects.length > 0 && (!loadedComposition?.nomsEquipes || loadedComposition.nomsEquipes.length === 0)) {
+          updatePayload.nomsEquipes = selectedTeamsObjects.map(eq => eq.nom);
+        }
+      }
+
+      await updateDoc(doc(db, 'compositions', id), updatePayload);
+      await fetchCompositions(user.uid, mesEquipes, mesStructures);
+
+      const updatedLoaded = {
+        ...loadedComposition,
+        titre: cleanTitre,
+        teams: teams.map(t => [...t]),
+        bench: [...serializedBench],
+        structureIds: updatePayload.structureIds || loadedComposition?.structureIds || [],
+        nomsEquipes: updatePayload.nomsEquipes || loadedComposition?.nomsEquipes || [],
+        modifieParNom,
+        dateModification
+      };
+      setLoadedComposition(updatedLoaded);
+      return updatedLoaded;
+    } catch (err) {
+      console.error('Erreur mise à jour composition:', err);
+      return null;
     }
   };
 
   const handleOpenSavedComposition = compo => {
-    const restoredTeams = (compo.teamsData || []).map(t => t.joueurs || []);
-    const restoredBench = compo.bench || [];
+    const restoredTeams = (compo.teamsData || []).map(t => (t.joueurs || []).map(p => p || null));
+    const restoredBench = (compo.bench || []).map(p => p || null);
     const allSavedPlayers = [...restoredTeams.flat(), ...restoredBench].filter(Boolean);
 
     setPoolOfPlayers(allSavedPlayers);
@@ -1353,7 +1519,15 @@ function App() {
       id: compo.id,
       titre: compo.titre,
       teams: restoredTeams,
-      bench: restoredBench
+      bench: restoredBench,
+      createurId: compo.createurId,
+      createurNom: compo.createurNom || 'Un coach',
+      nomsEquipes: compo.nomsEquipes || [],
+      structureIds: compo.structureIds || [],
+      nomsStructures: compo.nomsStructures || [],
+      dateCreation: compo.dateCreation,
+      modifieParNom: compo.modifieParNom || null,
+      dateModification: compo.dateModification || null
     });
     setAlgoStep(4);
   };
@@ -1362,7 +1536,7 @@ function App() {
     if (window.confirm('Supprimer cette composition sauvegardée ?')) {
       try {
         await deleteDoc(doc(db, 'compositions', compoId));
-        fetchCompositions(user.uid);
+        await fetchCompositions(user.uid, mesEquipes, mesStructures);
       } catch (err) {
         console.error(err);
       }
@@ -1893,6 +2067,8 @@ function App() {
               handleDeleteComposition={handleDeleteComposition}
               loadedComposition={loadedComposition}
               setLoadedComposition={setLoadedComposition}
+              user={user}
+              handleUpdateComposition={handleUpdateComposition}
             />
           )}
 

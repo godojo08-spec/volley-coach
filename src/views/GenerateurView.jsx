@@ -1,5 +1,32 @@
-import { Wand2, CheckCircle2, Settings, FolderOpen, Trash2, Calendar } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Wand2,
+  CheckCircle2,
+  Settings,
+  FolderOpen,
+  Trash2,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  User,
+  Users
+} from 'lucide-react';
 import TeamGenerator from '../TeamGenerator';
+
+const getModeBadge = mode => {
+  switch (mode) {
+    case 'match':
+      return { label: 'Match 6v6', classes: 'bg-red-50 text-red-700 border-red-200' };
+    case 'entrainement':
+      return { label: 'Entraînement', classes: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+    case 'loisir':
+      return { label: 'Loisir', classes: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    case 'aléatoire':
+      return { label: 'Aléatoire', classes: 'bg-amber-50 text-amber-700 border-amber-200' };
+    default:
+      return { label: mode || 'Autre', classes: 'bg-gray-100 text-gray-700 border-gray-200' };
+  }
+};
 
 export default function GenerateurView({
   algoStep,
@@ -15,11 +42,97 @@ export default function GenerateurView({
   poolOfPlayers,
   compositionsSauvegardees,
   handleSaveComposition,
+  handleUpdateComposition,
   handleOpenSavedComposition,
   handleDeleteComposition,
   loadedComposition,
-  setLoadedComposition
+  setLoadedComposition,
+  user
 }) {
+  const [showSavedConfigs, setShowSavedConfigs] = useState(false);
+
+  const myConfigs = (compositionsSauvegardees || []).filter(c => c.createurId === user?.uid);
+  const sharedConfigs = (compositionsSauvegardees || []).filter(c => c.createurId !== user?.uid);
+  const totalConfigs = (compositionsSauvegardees || []).length;
+
+  const selectedTeamNames = mesEquipes
+    .filter(eq => selectedTeamsForAlgo.includes(eq.id))
+    .map(eq => eq.nom);
+
+  const renderConfigCard = (compo, isMine) => {
+    const badge = getModeBadge(compo.mode);
+    const displayDate = compo.dateModification || compo.dateCreation;
+
+    return (
+      <div
+        key={compo.id}
+        className="bg-white p-3.5 rounded-xl shadow-sm border border-gray-100 flex justify-between items-start gap-3 hover:border-indigo-200 transition-colors"
+      >
+        <div
+          onClick={() => handleOpenSavedComposition(compo)}
+          className="flex-grow min-w-0 cursor-pointer"
+        >
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <p className="font-bold text-gray-800 text-sm truncate">{compo.titre}</p>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase shrink-0 ${badge.classes}`}>
+              {badge.label}
+            </span>
+            {isMine && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 shrink-0">
+                Moi
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+            <span className="flex items-center gap-1">
+              <User size={11} />
+              {isMine ? 'Enregistrée par toi' : `Par ${compo.createurNom || 'un coach'}`}
+            </span>
+            {compo.modifieParNom && (
+              <span className="text-gray-400 italic">
+                (modifiée par {compo.modifieParNom})
+              </span>
+            )}
+            {displayDate && (
+              <span className="flex items-center gap-1">
+                <Calendar size={11} />
+                {new Date(displayDate).toLocaleDateString('fr-FR')}
+              </span>
+            )}
+          </div>
+
+          {compo.nomsEquipes?.length > 0 && (
+            <p className="mt-1.5 text-[11px] text-gray-600 flex items-center gap-1 truncate">
+              <Users size={11} className="shrink-0 text-indigo-400" />
+              <span className="truncate">{compo.nomsEquipes.join(', ')}</span>
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+          <button
+            type="button"
+            onClick={() => handleOpenSavedComposition(compo)}
+            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs px-3 py-2 rounded-lg"
+          >
+            Ouvrir
+          </button>
+          {isMine && (
+            <button
+              type="button"
+              onClick={() => handleDeleteComposition(compo.id)}
+              className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50"
+              title="Supprimer cette configuration"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="animate-fade-in p-4 relative min-h-screen">
       <div className="flex items-center gap-3 mb-6">
@@ -63,62 +176,61 @@ export default function GenerateurView({
                 );
               })}
           </div>
+
           {selectedTeamsForAlgo.length > 0 && (
-            <button onClick={handleGoToStep2} className="w-full bg-indigo-600 text-white font-bold py-4 rounded-xl shadow-md mb-8">
+            <button onClick={handleGoToStep2} className="w-full bg-indigo-600 text-white font-bold py-4 rounded-xl shadow-md mb-6">
               Continuer
             </button>
           )}
 
-          {/* LISTE DES COMPOSITIONS SAUVEGARDÉES */}
-          {compositionsSauvegardees && compositionsSauvegardees.length > 0 && (
-            <div className="mt-8 pt-6 border-t border-gray-200">
-              <h2 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                <FolderOpen size={16} /> Compositions sauvegardées ({compositionsSauvegardees.length})
-              </h2>
-              <div className="space-y-3">
-                {compositionsSauvegardees.map(compo => (
-                  <div
-                    key={compo.id}
-                    className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex justify-between items-center gap-3"
-                  >
-                    <div
-                      onClick={() => handleOpenSavedComposition(compo)}
-                      className="flex-grow cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 mb-1">
-                        <p className="font-bold text-gray-800">{compo.titre}</p>
-                        <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded uppercase">
-                          {compo.mode}
-                        </span>
+          {/* BULLE / BOUTON DÉPLIANT : CONFIGURATIONS SAUVEGARDÉES (MOI + STRUCTURES) */}
+          <div className="mt-6 pt-5 border-t border-gray-200">
+            <button
+              type="button"
+              onClick={() => setShowSavedConfigs(prev => !prev)}
+              className="w-full bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-sm py-3 px-4 rounded-full shadow-sm flex items-center justify-between transition-all"
+            >
+              <span className="flex items-center gap-2">
+                <FolderOpen size={17} />
+                Voir les configurations sauvegardées ({totalConfigs})
+              </span>
+              {showSavedConfigs ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </button>
+
+            {showSavedConfigs && (
+              <div className="mt-4 space-y-5 animate-fade-in">
+                {totalConfigs === 0 ? (
+                  <p className="text-center text-xs text-gray-400 py-4 bg-white rounded-xl border border-dashed border-gray-200">
+                    Aucune configuration enregistrée pour le moment.
+                  </p>
+                ) : (
+                  <>
+                    {myConfigs.length > 0 && (
+                      <div>
+                        <h3 className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2 px-1">
+                          Mes configurations ({myConfigs.length})
+                        </h3>
+                        <div className="space-y-2.5">
+                          {myConfigs.map(compo => renderConfigCard(compo, true))}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                        <span className="flex items-center gap-1">
-                          <Calendar size={12} /> {new Date(compo.dateCreation).toLocaleDateString('fr-FR')}
-                        </span>
-                        {compo.nomsEquipes?.length > 0 && (
-                          <span>• {compo.nomsEquipes.join(', ')}</span>
-                        )}
+                    )}
+
+                    {sharedConfigs.length > 0 && (
+                      <div>
+                        <h3 className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2 px-1">
+                          Partagées par les coachs de mes structures ({sharedConfigs.length})
+                        </h3>
+                        <div className="space-y-2.5">
+                          {sharedConfigs.map(compo => renderConfigCard(compo, false))}
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={() => handleOpenSavedComposition(compo)}
-                        className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs px-3 py-2 rounded-lg"
-                      >
-                        Ouvrir
-                      </button>
-                      <button
-                        onClick={() => handleDeleteComposition(compo.id)}
-                        className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                    )}
+                  </>
+                )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -244,7 +356,10 @@ export default function GenerateurView({
             mode={algoMode}
             players={poolOfPlayers}
             config={algoConfig}
+            selectedTeamNames={selectedTeamNames}
+            currentUserId={user?.uid}
             handleSaveComposition={handleSaveComposition}
+            handleUpdateComposition={handleUpdateComposition}
             loadedComposition={loadedComposition}
             goBack={() => {
               if (loadedComposition) {

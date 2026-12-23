@@ -1,12 +1,41 @@
 import React, { useState, useEffect } from 'react';
-import { Info, ArrowLeftRight, X, Activity, Wand2, User, Save, Check, RotateCcw } from 'lucide-react';
+import {
+  Info,
+  ArrowLeftRight,
+  X,
+  Activity,
+  Wand2,
+  User,
+  Save,
+  Check,
+  RotateCcw,
+  Copy,
+  Pencil
+} from 'lucide-react';
+
+const formatModeLabel = mode => {
+  if (mode === 'match') return 'Match 6v6';
+  if (mode === 'entrainement') return 'Entraînement';
+  if (mode === 'loisir') return 'Loisir';
+  if (mode === 'aléatoire') return 'Aléatoire';
+  return mode || 'Config';
+};
+
+const serializeLayout = (teamsArr, benchArr) =>
+  JSON.stringify({
+    teams: (teamsArr || []).map(team => (team || []).map(p => (p ? p.id : null))),
+    bench: (benchArr || []).map(p => (p ? p.id : null))
+  });
 
 export default function TeamGenerator({
   mode,
   players,
   config,
+  selectedTeamNames = [],
+  currentUserId,
   goBack,
   handleSaveComposition,
+  handleUpdateComposition,
   loadedComposition
 }) {
   const [teams, setTeams] = useState([]);
@@ -15,29 +44,43 @@ export default function TeamGenerator({
   const [swapMode, setSwapMode] = useState(false);
   const [isGenerating, setIsGenerating] = useState(true);
 
-  const [compoTitle, setCompoTitle] = useState(
-    loadedComposition?.titre || `Séance ${mode} - ${new Date().toLocaleDateString('fr-FR')}`
-  );
+  const defaultTitle = `${formatModeLabel(mode)} - ${new Date().toLocaleDateString('fr-FR')}`;
+  const [compoTitle, setCompoTitle] = useState(loadedComposition?.titre || defaultTitle);
+  const [initialTitle, setInitialTitle] = useState(loadedComposition?.titre || defaultTitle);
+  const [initialSnapshot, setInitialSnapshot] = useState('');
+
+  // États de sauvegarde / modale
+  const [showNameModal, setShowNameModal] = useState(false);
+  const [modalTitle, setModalTitle] = useState('');
+  const [isEditingInlineTitle, setIsEditingInlineTitle] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState('');
+
+  const loadedId = loadedComposition?.id || null;
 
   // ========================================================
   // 1. LE CERVEAU MATHÉMATIQUE (OU CHARGEMENT COMPO SAUVEGARDÉE)
   // ========================================================
   useEffect(() => {
     if (loadedComposition) {
-      setTeams(loadedComposition.teams || []);
-      setBench(loadedComposition.bench || []);
-      setCompoTitle(loadedComposition.titre || '');
+      const clonedTeams = (loadedComposition.teams || []).map(t => [...(t || [])]);
+      const clonedBench = [...(loadedComposition.bench || [])];
+      const title = loadedComposition.titre || defaultTitle;
+
+      setTeams(clonedTeams);
+      setBench(clonedBench);
+      setCompoTitle(title);
+      setInitialTitle(title);
+      setInitialSnapshot(serializeLayout(clonedTeams, clonedBench));
       setIsGenerating(false);
     } else {
       generateTeams();
     }
-  }, [mode, players, config, loadedComposition]);
+  }, [mode, players, config, loadedId]);
 
   const generateTeams = () => {
     setIsGenerating(true);
-    setSaveSuccess(false);
+    setSaveFeedback('');
     let generatedTeams = [];
     let leftover = [];
 
@@ -118,8 +161,14 @@ export default function TeamGenerator({
     setTimeout(() => setIsGenerating(false), 800);
   };
 
+  // Détection des modifications par rapport à la configuration sauvegardée
+  const currentSnapshot = serializeLayout(teams, bench);
+  const hasChanges = Boolean(
+    loadedComposition && (currentSnapshot !== initialSnapshot || compoTitle.trim() !== initialTitle.trim())
+  );
+
   // ========================================================
-  // 2. ÉCHANGE (DRAG & DROP TACTILE)
+  // 2. ÉCHANGE (COPIE PROFONDE POUR DÉTECTER LES CHANGEMENTS)
   // ========================================================
   const handleSlotClick = (type, teamIndex, playerIndex, player) => {
     if (!swapMode) {
@@ -127,8 +176,8 @@ export default function TeamGenerator({
       return;
     }
     if (selectedEntity) {
-      let newTeams = [...teams];
-      let newBench = [...bench];
+      const newTeams = teams.map(t => [...t]);
+      const newBench = [...bench];
 
       const playerA = selectedEntity.player;
       const playerB = player;
@@ -143,25 +192,71 @@ export default function TeamGenerator({
       setBench(newBench);
       setSwapMode(false);
       setSelectedEntity(null);
-      setSaveSuccess(false);
+      setSaveFeedback('');
     }
   };
 
-  const onSaveClick = async () => {
+  const showTempFeedback = text => {
+    setSaveFeedback(text);
+    setTimeout(() => setSaveFeedback(''), 3500);
+  };
+
+  // Ouvre la petite modale pour nommer une nouvelle config (ou une copie)
+  const openSaveNewModal = () => {
+    setModalTitle(loadedComposition ? `${compoTitle} (copie)` : compoTitle || defaultTitle);
+    setShowNameModal(true);
+  };
+
+  const handleConfirmSaveNew = async e => {
+    e.preventDefault();
     if (!handleSaveComposition) return;
     setIsSaving(true);
-    const ok = await handleSaveComposition({
-      titre: compoTitle,
+    const cleanTitle = modalTitle.trim() || defaultTitle;
+    const saved = await handleSaveComposition({
+      titre: cleanTitle,
       mode,
       config,
       teams,
       bench
     });
     setIsSaving(false);
-    if (ok) {
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3500);
+    if (saved) {
+      setShowNameModal(false);
+      setCompoTitle(saved.titre);
+      setInitialTitle(saved.titre);
+      setInitialSnapshot(serializeLayout(teams, bench));
+      setIsEditingInlineTitle(false);
+      showTempFeedback('✅ Configuration enregistrée !');
     }
+  };
+
+  const handleConfirmUpdate = async () => {
+    if (!handleUpdateComposition || !loadedComposition) return;
+    setIsSaving(true);
+    const cleanTitle = compoTitle.trim() || initialTitle;
+    const updated = await handleUpdateComposition({
+      id: loadedComposition.id,
+      titre: cleanTitle,
+      mode,
+      config,
+      teams,
+      bench
+    });
+    setIsSaving(false);
+    if (updated) {
+      setCompoTitle(updated.titre);
+      setInitialTitle(updated.titre);
+      setInitialSnapshot(serializeLayout(teams, bench));
+      setIsEditingInlineTitle(false);
+      showTempFeedback('✅ Configuration mise à jour !');
+    }
+  };
+
+  const handleGoBackSafe = () => {
+    if (hasChanges && !window.confirm('Tu as des modifications non sauvegardées. Retourner quand même ?')) {
+      return;
+    }
+    goBack();
   };
 
   if (isGenerating) {
@@ -192,11 +287,16 @@ export default function TeamGenerator({
     }
   }
 
+  const displayedTeamsLabel =
+    selectedTeamNames.length > 0
+      ? selectedTeamNames.join(', ')
+      : loadedComposition?.nomsEquipes?.join(', ') || '';
+
   return (
     <div className="animate-fade-in pb-24">
-      <div className="flex justify-between items-center mb-6">
-        <button onClick={goBack} className="text-indigo-600 text-sm font-bold">
-          ← {loadedComposition ? 'Retour aux compositions' : 'Reconfigurer'}
+      <div className="flex justify-between items-center mb-4">
+        <button onClick={handleGoBackSafe} className="text-indigo-600 text-sm font-bold">
+          ← {loadedComposition ? 'Retour aux configurations' : 'Reconfigurer'}
         </button>
         <div className="flex items-center gap-2">
           <button
@@ -208,12 +308,12 @@ export default function TeamGenerator({
             <RotateCcw size={12} /> Régénérer
           </button>
           <div className="bg-indigo-100 text-indigo-800 px-3 py-1 rounded-full text-xs font-bold uppercase">
-            Mode {mode}
+            {formatModeLabel(mode)}
           </div>
         </div>
       </div>
 
-      <div className="flex justify-between items-center mb-4">
+      <div className="flex justify-between items-center mb-2">
         <h2 className="text-2xl font-bold text-gray-800">
           {mode === 'match' ? "Composition d'Équipe (Match)" : "Équipes d'Entraînement"}
         </h2>
@@ -224,36 +324,43 @@ export default function TeamGenerator({
         )}
       </div>
 
-      {/* BARRE DE SAUVEGARDE DE LA COMPOSITION */}
-      {handleSaveComposition && (
-        <div className="bg-white p-3.5 rounded-xl shadow-sm border border-indigo-100 mb-6 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-          <input
-            type="text"
-            value={compoTitle}
-            onChange={e => setCompoTitle(e.target.value)}
-            placeholder="Nom de la composition..."
-            className="flex-grow border border-gray-300 rounded-lg px-3 py-2 text-sm font-medium text-gray-800"
-          />
-          <button
-            type="button"
-            onClick={onSaveClick}
-            disabled={isSaving}
-            className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition-all shrink-0 ${
-              saveSuccess
-                ? 'bg-green-600 text-white'
-                : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
-            }`}
-          >
-            {saveSuccess ? (
-              <>
-                <Check size={16} /> Enregistrée !
-              </>
-            ) : (
-              <>
-                <Save size={16} /> {isSaving ? 'Sauvegarde...' : 'Sauvegarder'}
-              </>
-            )}
-          </button>
+      {/* Ligne d'info discrète quand une configuration sauvegardée est ouverte */}
+      {loadedComposition && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+          {!isEditingInlineTitle ? (
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-gray-700">{compoTitle}</span>
+              <button
+                type="button"
+                onClick={() => setIsEditingInlineTitle(true)}
+                className="text-gray-400 hover:text-indigo-600 p-0.5"
+                title="Renommer la configuration"
+              >
+                <Pencil size={12} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={compoTitle}
+                onChange={e => setCompoTitle(e.target.value)}
+                onBlur={() => setIsEditingInlineTitle(false)}
+                onKeyDown={e => e.key === 'Enter' && setIsEditingInlineTitle(false)}
+                autoFocus
+                className="border border-indigo-300 rounded px-2 py-0.5 text-xs font-bold text-gray-800 bg-white outline-none"
+              />
+            </div>
+          )}
+          <span>•</span>
+          <span>
+            {loadedComposition.createurId === currentUserId
+              ? 'Enregistrée par toi'
+              : `Par ${loadedComposition.createurNom || 'un coach'}`}
+          </span>
+          {loadedComposition.modifieParNom && (
+            <span className="italic text-gray-400">(modifiée par {loadedComposition.modifieParNom})</span>
+          )}
         </div>
       )}
 
@@ -304,6 +411,117 @@ export default function TeamGenerator({
                 <span className="text-xs text-orange-500 font-bold">+ Poser</span>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ZONE DE SAUVEGARDE DISCRÈTE EN BAS DE PAGE */}
+      {handleSaveComposition && (
+        <div className="mt-6 max-w-2xl mx-auto">
+          {saveFeedback && (
+            <div className="mb-3 px-3 py-2 bg-green-50 border border-green-200 text-green-700 text-xs font-bold rounded-lg text-center flex items-center justify-center gap-1.5">
+              <Check size={14} /> {saveFeedback.replace('✅ ', '')}
+            </div>
+          )}
+
+          {!loadedComposition ? (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={openSaveNewModal}
+                disabled={isSaving}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-full shadow-sm flex items-center gap-2 transition-all"
+              >
+                <Save size={15} /> Sauvegarder cette configuration
+              </button>
+            </div>
+          ) : hasChanges ? (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-2 border-t border-gray-200">
+              <button
+                type="button"
+                onClick={handleConfirmUpdate}
+                disabled={isSaving}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all"
+              >
+                <Save size={15} /> {isSaving ? 'Mise à jour...' : 'Mettre à jour cette configuration'}
+              </button>
+              <button
+                type="button"
+                onClick={openSaveNewModal}
+                disabled={isSaving}
+                className="bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all"
+              >
+                <Copy size={15} /> Enregistrer en tant que nouvelle configuration
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between text-[11px] text-gray-400 px-2 pt-2 border-t border-gray-200">
+              <span className="flex items-center gap-1">
+                <Check size={12} className="text-green-500" /> Configuration à jour (modifie-la pour enregistrer les changements)
+              </span>
+              <button
+                type="button"
+                onClick={openSaveNewModal}
+                className="text-indigo-500 hover:text-indigo-700 font-bold shrink-0 ml-2"
+              >
+                Dupliquer
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODALE DE NOMMAGE (NOUVELLE CONFIG / COPIE) */}
+      {showNameModal && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 relative animate-fade-in">
+            <button
+              type="button"
+              onClick={() => setShowNameModal(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+            >
+              <X size={20} />
+            </button>
+
+            <h3 className="text-lg font-bold text-gray-800 mb-1">
+              {loadedComposition ? 'Nouvelle configuration' : 'Sauvegarder la configuration'}
+            </h3>
+            <p className="text-xs text-gray-500 mb-4">
+              Visible par tous les coachs des structures concernées ({formatModeLabel(mode)}
+              {displayedTeamsLabel ? ` • ${displayedTeamsLabel}` : ''}).
+            </p>
+
+            <form onSubmit={handleConfirmSaveNew} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Nom de la configuration</label>
+                <input
+                  type="text"
+                  value={modalTitle}
+                  onChange={e => setModalTitle(e.target.value)}
+                  placeholder="Ex : Équipe type championnat"
+                  autoFocus
+                  required
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-medium focus:border-indigo-500 outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNameModal(false)}
+                  className="flex-1 py-2.5 rounded-xl bg-gray-100 text-gray-700 font-bold text-sm hover:bg-gray-200"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm"
+                >
+                  {isSaving ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -447,7 +665,6 @@ function PlayerNode({ player, roleTerrain, isSelected, swapMode, onClick }) {
   const color = roleColors[displayRole] || 'bg-gray-500';
 
   const average = player ? (Object.values(player.stats).reduce((a, b) => a + b, 0) / 6).toFixed(1) : 0;
-
   const isBeta = player && player.id && player.id.length < 10;
 
   let avatarContent;
