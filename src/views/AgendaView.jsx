@@ -12,6 +12,7 @@ import {
   ChevronUp,
   CheckCircle2
 } from 'lucide-react';
+import { formatLocalDateFr, parseLocalDate } from '../utils/helpers';
 
 export default function AgendaView({
   isCoachOfAnyTeam,
@@ -25,19 +26,22 @@ export default function AgendaView({
   handlePresence,
   handleGenerateFromEvent,
   confirmationPresence,
-  evenements7Jours
+  evenements7Jours,
+  agendaLoading,
+  agendaError
+
 }) {
   const [expandedEventId, setExpandedEventId] = useState(null);
 
   const getJoursRestants = dateStr => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const target = new Date(y, m - 1, d);
-    const diff = Math.round((target - today) / (1000 * 60 * 60 * 24));
-    if (diff === 0) return "Aujourd'hui";
-    if (diff === 1) return 'Demain';
-    if (diff > 1 && diff <= 7) return `Dans ${diff} jours`;
+    const cible = parseLocalDate(dateStr);
+    if (isNaN(cible.getTime())) return null;
+    const maintenant = new Date();
+    const aujourdhui = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate());
+    const diffJours = Math.round((cible - aujourdhui) / (1000 * 60 * 60 * 24));
+    if (diffJours === 0) return "Aujourd'hui";
+    if (diffJours === 1) return 'Demain';
+    if (diffJours > 1 && diffJours <= 7) return `Dans ${diffJours} jours`;
     return null;
   };
 
@@ -101,7 +105,15 @@ export default function AgendaView({
         </div>
       )}
 
-      {evenements.length === 0 ? (
+      {agendaError && (
+        <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+          {agendaError}
+        </div>
+      )}
+
+      {agendaLoading && evenements.length === 0 ? (
+        <p className="text-gray-400 text-sm mt-10 text-center animate-pulse">Chargement de l'agenda...</p>
+      ) : evenements.length === 0 ? (
         <p className="text-gray-500 text-sm mt-10 text-center">Aucun événement prévu.</p>
       ) : (
         <div className="space-y-4">
@@ -162,7 +174,7 @@ export default function AgendaView({
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-gray-500">
                     <span className="flex items-center gap-1">
-                      <CalendarDays size={14} /> {new Date(ev.date).toLocaleDateString('fr-FR')}
+                      <CalendarDays size={14} /> {formatLocalDateFr(ev.date)}
                     </span>
                     <span className="flex items-center gap-1">
                       <Clock size={14} /> {ev.heure}

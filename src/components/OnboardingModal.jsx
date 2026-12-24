@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
+import { POSTES, POSTES_SECONDAIRES } from '../constants/volley';
 
 /**
  * Modale de profil sportif affichée lorsqu'un joueur rejoint une équipe
  * (ou lorsqu'un coach s'ajoute lui-même comme joueur dans l'effectif).
- * Permet de choisir 2 postes et d'auto-évaluer ses 6 statistiques.
  */
 export default function OnboardingModal({
   show,
@@ -14,15 +15,26 @@ export default function OnboardingModal({
   statsFields,
   pendingJoinEquipe
 }) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   if (!show) return null;
 
-  // Vérifie si l'équipe exige une validation du coach avant d'entrer
   const necessiteValidation = pendingJoinEquipe?.accesControle && !pendingJoinEquipe?.isSelfCoachJoin;
+
+  const onSubmit = async e => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await handleSaveOnboarding(e);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto animate-fade-in relative">
-        {/* Bouton de fermeture pour annuler l'inscription à l'équipe */}
         {onClose && (
           <button
             type="button"
@@ -39,17 +51,14 @@ export default function OnboardingModal({
           </div>
           <h2 className="text-2xl font-bold text-gray-800">Profil Sportif</h2>
           {pendingJoinEquipe?.nom && (
-            <p className="text-xs font-bold text-indigo-600 mt-1">
-              Équipe : {pendingJoinEquipe.nom}
-            </p>
+            <p className="text-xs font-bold text-indigo-600 mt-1">Équipe : {pendingJoinEquipe.nom}</p>
           )}
           <p className="text-xs text-gray-500 mt-1">
             Choisis tes postes et évalue ton niveau pour le générateur d'équipes.
           </p>
         </div>
 
-        <form onSubmit={handleSaveOnboarding} className="space-y-6">
-          {/* Bloc Sélection des 2 Postes */}
+        <form onSubmit={onSubmit} className="space-y-6">
           <div className="bg-gray-50 p-4 rounded-xl space-y-4 border border-gray-100">
             <div>
               <label className="block text-gray-700 text-sm font-bold mb-1.5">
@@ -60,12 +69,11 @@ export default function OnboardingModal({
                 onChange={e => setOnboardingStats({ ...onboardingStats, poste1: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white font-medium text-sm"
               >
-                <option value="Passeur (P)">Passeur (P)</option>
-                <option value="Pointu (Pt)">Pointu (Pt)</option>
-                <option value="Réceptionneur-Attaquant (R4)">Réceptionneur-Attaquant (R4)</option>
-                <option value="Central (C)">Central (C)</option>
-                <option value="Libéro (L)">Libéro (L)</option>
-                <option value="Polyvalent">Polyvalent</option>
+                {POSTES.map(p => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -78,17 +86,15 @@ export default function OnboardingModal({
                 onChange={e => setOnboardingStats({ ...onboardingStats, poste2: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white font-medium text-sm"
               >
-                <option value="Polyvalent">Aucun / Polyvalent</option>
-                <option value="Passeur (P)">Passeur (P)</option>
-                <option value="Pointu (Pt)">Pointu (Pt)</option>
-                <option value="Réceptionneur-Attaquant (R4)">Réceptionneur-Attaquant (R4)</option>
-                <option value="Central (C)">Central (C)</option>
-                <option value="Libéro (L)">Libéro (L)</option>
+                {POSTES_SECONDAIRES.map(p => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
-          {/* Bloc Curseurs des 6 statistiques */}
           <div className="bg-blue-50 p-5 rounded-xl space-y-5 border border-blue-100">
             {statsFields.map(stat => (
               <div key={stat.key}>
@@ -103,7 +109,9 @@ export default function OnboardingModal({
                   min="1"
                   max="10"
                   value={onboardingStats[stat.key]}
-                  onChange={e => setOnboardingStats({ ...onboardingStats, [stat.key]: parseInt(e.target.value) })}
+                  onChange={e =>
+                    setOnboardingStats({ ...onboardingStats, [stat.key]: parseInt(e.target.value, 10) })
+                  }
                   className="w-full h-2 bg-gray-300 rounded-lg accent-blue-600"
                 />
               </div>
@@ -118,9 +126,14 @@ export default function OnboardingModal({
 
           <button
             type="submit"
-            className="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-md hover:bg-blue-700 transition-colors"
+            disabled={isSubmitting}
+            className="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-md hover:bg-blue-700 transition-colors disabled:opacity-60"
           >
-            {necessiteValidation ? 'Envoyer ma demande au coach' : 'Valider et rejoindre'}
+            {isSubmitting
+              ? 'Enregistrement...'
+              : necessiteValidation
+              ? 'Envoyer ma demande au coach'
+              : 'Valider et rejoindre'}
           </button>
         </form>
       </div>

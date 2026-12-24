@@ -8,6 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+code_complet.txt
+export-code.mjs
+guide_git_terminal_volley_coach.md
 dist
 dist-ssr
 *.local

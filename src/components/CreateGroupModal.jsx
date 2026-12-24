@@ -12,14 +12,19 @@ export default function CreateGroupModal({
   nomNouvelleEquipe,
   setNomNouvelleEquipe,
   handleCreateEquipe,
-  messageCreation
+  messageCreation,
+  isCreatingGroup
 }) {
   if (!show) return null;
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl animate-fade-in-up relative">
-        <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 font-bold text-xl">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 font-bold text-xl"
+        >
           ✕
         </button>
         <h2 className="text-xl font-bold text-gray-800 mb-6">Créer un groupe</h2>
@@ -48,7 +53,13 @@ export default function CreateGroupModal({
         )}
 
         {messageCreation && (
-          <div className="mb-4 p-3 bg-green-100 text-green-700 text-sm font-bold rounded-lg text-center">
+          <div
+            className={`mb-4 p-3 text-sm font-bold rounded-lg text-center border ${
+              messageCreation.startsWith('❌')
+                ? 'bg-red-50 text-red-700 border-red-200'
+                : 'bg-green-100 text-green-700 border-green-200'
+            }`}
+          >
             {messageCreation}
           </div>
         )}
@@ -66,8 +77,12 @@ export default function CreateGroupModal({
                 required
               />
             </div>
-            <button type="submit" className="w-full bg-blue-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-blue-700">
-              Créer la structure
+            <button
+              type="submit"
+              disabled={isCreatingGroup}
+              className="w-full bg-blue-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-blue-700 disabled:opacity-60"
+            >
+              {isCreatingGroup ? 'Création...' : 'Créer la structure'}
             </button>
           </form>
         ) : (
@@ -98,8 +113,12 @@ export default function CreateGroupModal({
                 required
               />
             </div>
-            <button type="submit" className="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-indigo-700">
-              Créer l'équipe
+            <button
+              type="submit"
+              disabled={isCreatingGroup}
+              className="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg shadow-md hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {isCreatingGroup ? 'Création...' : "Créer l'équipe"}
             </button>
           </form>
         )}

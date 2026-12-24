@@ -1,3 +1,4 @@
+/* global process */
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -43,19 +44,39 @@ export default async function handler(req, res) {
     const decodedToken = await getAuth().verifyIdToken(idToken);
     const callerUid = decodedToken.uid;
 
-    // 2. Lire les infos de l'événement envoyé par le client
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    // 2. Lire et valider les infos de l'événement envoyé par le client
+    let body = {};
+    if (typeof req.body === 'string') {
+      try {
+        const parsed = JSON.parse(req.body);
+        body = parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return res.status(400).json({ error: 'Corps JSON invalide.' });
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      body = req.body;
+    }
+
     const { equipeIds, titre, date, heure, eventId } = body;
 
     if (!Array.isArray(equipeIds) || equipeIds.length === 0) {
       return res.status(400).json({ error: 'Liste equipeIds invalide.' });
     }
 
+    const uniqueTeamIds = [...new Set(equipeIds.filter(id => typeof id === 'string' && id.trim().length > 0))];
+    if (uniqueTeamIds.length === 0) {
+      return res.status(400).json({ error: 'Liste equipeIds invalide.' });
+    }
+
+    const cleanTitre = typeof titre === 'string' ? titre.trim().slice(0, 120) : '';
+    const cleanDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim()) ? date.trim() : '';
+    const cleanHeure = typeof heure === 'string' && /^\d{2}:\d{2}$/.test(heure.trim()) ? heure.trim() : '';
+    const cleanEventId = typeof eventId === 'string' ? eventId.trim().slice(0, 128) : '';
+
     const firestore = getFirestore();
 
     // 3. Vérifier que l'utilisateur est bien coach des équipes qu'il veut notifier
     const allowedTeamIds = [];
-    const uniqueTeamIds = [...new Set(equipeIds)];
 
     for (const teamId of uniqueTeamIds) {
       const coachSnap = await firestore
@@ -126,8 +147,8 @@ export default async function handler(req, res) {
     }
 
     // 6. Construire le texte de la notification
-    const dateFr = date ? date.split('-').reverse().join('/') : '';
-    const details = [titre, dateFr && `le ${dateFr}`, heure && `à ${heure}`].filter(Boolean).join(' ');
+    const dateFr = cleanDate ? cleanDate.split('-').reverse().join('/') : '';
+    const details = [cleanTitre, dateFr && `le ${dateFr}`, cleanHeure && `à ${cleanHeure}`].filter(Boolean).join(' ');
     const notifTitle = '🏐 Nouvel événement !';
     const notifBody = details
       ? `${details} ! Viens indiquer ta présence.`
@@ -150,7 +171,7 @@ export default async function handler(req, res) {
           title: notifTitle,
           body: notifBody,
           url: '/',
-          ...(eventId ? { tag: `event-${eventId}` } : {})
+          ...(cleanEventId ? { tag: `event-${cleanEventId}` } : {})
         }
       });
 
@@ -188,6 +209,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ sent: totalSent, totalTokens: allTokens.length });
   } catch (err) {
     console.error('Erreur envoi notification :', err);
-    return res.status(500).json({ error: err.message || 'Erreur serveur lors de l’envoi.' });
+    return res.status(500).json({ error: 'Erreur serveur lors de l’envoi.' });
   }
 }

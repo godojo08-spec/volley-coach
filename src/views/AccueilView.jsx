@@ -1,5 +1,6 @@
+import { UserPlus, ChevronRight, Plus, MoreVertical, LogOut, X, Link2, Check, Lock, Unlock, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { UserPlus, ChevronRight, Plus, MoreVertical, LogOut, X, Link2, Check, Lock, Unlock } from 'lucide-react';
+import { DEFAULT_STATS } from '../constants/volley';
 
 export default function AccueilView({
   currentView,
@@ -39,23 +40,54 @@ export default function AccueilView({
   handleToggleEquipeAccess,
   handleAcceptDemande,
   handleRejectDemande,
-  setPendingJoinEquipe
+  setPendingJoinEquipe,
+  handleDemoteCoach,
+  handleRenameStructure,
+  handleDeleteStructure
 }) {
   const [renamingEquipe, setRenamingEquipe] = useState(null);
   const [newTeamName, setNewTeamName] = useState('');
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkStatus, setLinkStatus] = useState('idle'); // 'idle' | 'copied' | 'error'
+  const [originView, setOriginView] = useState('main');
+
+  const [renamingStructure, setRenamingStructure] = useState(null);
+  const [newStructureName, setNewStructureName] = useState('');
 
   const monLienDansEquipe = membresEquipe.find(m => m.id === user.uid);
+  const parentStruct = mesStructures.find(s => s.id === selectedEquipe?.structureId);
+  const isCoachOfEquipe = Boolean(monLienDansEquipe?.isCoach || parentStruct?.isCoach);
 
   /**
-   * Génère et copie dans le presse-papier le lien direct d'invitation à l'équipe.
+   * Génère et copie dans le presse-papier le lien direct d'invitation à l'équipe,
+   * avec solution de repli si l'API Clipboard n'est pas disponible.
    */
-  const handleCopyInviteLink = () => {
+  const handleCopyInviteLink = async () => {
     if (!selectedEquipe) return;
     const inviteUrl = `${window.location.origin}/?join=${selectedEquipe.id}`;
-    navigator.clipboard.writeText(inviteUrl);
-    setLinkCopied(true);
-    setTimeout(() => setLinkCopied(false), 3000);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteUrl);
+        setLinkStatus('copied');
+      } else {
+        throw new Error('Clipboard API indisponible');
+      }
+    } catch {
+      try {
+        const tempInput = document.createElement('textarea');
+        tempInput.value = inviteUrl;
+        tempInput.setAttribute('readonly', '');
+        tempInput.style.position = 'fixed';
+        tempInput.style.opacity = '0';
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(tempInput);
+        setLinkStatus(ok ? 'copied' : 'error');
+      } catch {
+        setLinkStatus('error');
+      }
+    }
+    setTimeout(() => setLinkStatus('idle'), 3000);
   };
 
   const submitRename = async e => {
@@ -64,6 +96,13 @@ export default function AccueilView({
     await handleRenameEquipe(renamingEquipe.id, newTeamName);
     setRenamingEquipe(null);
     setNewTeamName('');
+  };
+
+  const getJoinMessageClass = msg => {
+    if (msg.startsWith('❌') || msg.startsWith('⛔')) return 'text-red-700 bg-red-50 border-red-200';
+    if (msg.startsWith('⏳')) return 'text-amber-800 bg-amber-50 border-amber-200';
+    if (msg.startsWith('✅')) return 'text-green-700 bg-green-50 border-green-200';
+    return 'text-indigo-700 bg-indigo-50 border-indigo-100';
   };
 
   return (
@@ -95,7 +134,7 @@ export default function AccueilView({
             </form>
           </div>
           {messageRejoindre && (
-            <p className="text-xs font-bold text-center mb-4 text-indigo-700 bg-indigo-50 border border-indigo-100 p-2.5 rounded-xl">
+            <p className={`text-xs font-bold text-center mb-4 border p-2.5 rounded-xl ${getJoinMessageClass(messageRejoindre)}`}>
               {messageRejoindre}
             </p>
           )}
@@ -125,7 +164,10 @@ export default function AccueilView({
                 {mesEquipes.map(eq => (
                   <div
                     key={eq.id}
-                    onClick={() => handleOpenEquipe(eq)}
+                    onClick={() => {
+                      setOriginView('main');
+                      handleOpenEquipe(eq);
+                    }}
                     className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex justify-between items-center cursor-pointer"
                   >
                     <div>
@@ -149,6 +191,14 @@ export default function AccueilView({
               </div>
             </div>
           )}
+          {mesStructures.length === 0 && mesEquipes.length === 0 && (
+            <div className="bg-white p-6 rounded-xl shadow-sm border border-dashed border-gray-200 text-center mt-4">
+              <p className="text-sm font-bold text-gray-700 mb-1">Aucun groupe pour le moment</p>
+              <p className="text-xs text-gray-500">
+                Entre un code d'invitation ci-dessus pour rejoindre une équipe, ou appuie sur le bouton <strong>+</strong> en bas à droite pour créer ta structure.
+              </p>
+            </div>
+          )}
         </>
       )}
 
@@ -164,11 +214,34 @@ export default function AccueilView({
           >
             ← Retour
           </button>
-          <div className="bg-gradient-to-r from-blue-600 to-indigo-700 p-6 rounded-xl shadow-md text-white mb-6">
-            <h2 className="text-3xl font-bold">{selectedStructure.nom}</h2>
-          </div>
           <div className="flex justify-between items-center mb-4">
             <h3 className="font-bold text-gray-800 text-lg">Équipes</h3>
+          </div>
+          <div className="bg-gradient-to-r from-blue-600 to-indigo-700 p-6 rounded-xl shadow-md text-white mb-6 flex justify-between items-center gap-3">
+            <h2 className="text-3xl font-bold truncate">{selectedStructure.nom}</h2>
+            {selectedStructure.isCoach && (
+              <div className="flex gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenamingStructure(selectedStructure);
+                    setNewStructureName(selectedStructure.nom);
+                  }}
+                  className="p-2 bg-white/15 hover:bg-white/25 rounded-lg"
+                  title="Renommer la structure"
+                >
+                  <Pencil size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteStructure(selectedStructure)}
+                  className="p-2 bg-red-500/80 hover:bg-red-600 rounded-lg"
+                  title="Supprimer la structure"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            )}
           </div>
           <div className="space-y-3">
             {equipesStructure.map(eq => {
@@ -176,7 +249,10 @@ export default function AccueilView({
               return (
                 <div
                   key={eq.id}
-                  onClick={() => handleOpenEquipe(eq)}
+                  onClick={() => {
+                    setOriginView('detail_structure');
+                    handleOpenEquipe(eq);
+                  }}
                   className={`bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex justify-between items-center cursor-pointer relative ${
                     openMenuId === eq.id ? 'z-40' : 'z-10'
                   }`}
@@ -244,33 +320,39 @@ export default function AccueilView({
           <button
             onClick={() => {
               setOpenMenuId(null);
-              setCurrentView('main');
+              setCurrentView(originView === 'detail_structure' && selectedStructure ? 'detail_structure' : 'main');
             }}
             className="text-blue-600 text-sm font-bold mb-4"
           >
             ← Retour
           </button>
 
-          {/* EN-TÊTE DE L'ÉQUIPE + PARTAGE DE LIEN & MODE D'ACCÈS */}
           <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-6 border-l-4 border-l-blue-500">
             <h2 className="text-2xl font-bold text-gray-800">{selectedEquipe.nom}</h2>
             <p className="text-xs text-gray-500 mt-1">
               Code d'invitation :{' '}
-              <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded select-all font-bold">{selectedEquipe.id}</span>
+              <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded select-all font-bold">
+                {selectedEquipe.id}
+              </span>
             </p>
 
-            {/* Zone de partage du lien + choix "À tous / Demande d'accès" pour le coach */}
             <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopyInviteLink}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs transition-colors"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-colors ${
+                  linkStatus === 'error'
+                    ? 'bg-red-50 text-red-700 hover:bg-red-100'
+                    : 'bg-blue-50 hover:bg-blue-100 text-blue-700'
+                }`}
               >
-                {linkCopied ? (
+                {linkStatus === 'copied' ? (
                   <>
                     <Check size={14} className="text-green-600" />
                     <span className="text-green-700">Lien copié !</span>
                   </>
+                ) : linkStatus === 'error' ? (
+                  <span>Copie impossible (utilise le code)</span>
                 ) : (
                   <>
                     <Link2 size={14} />
@@ -279,7 +361,7 @@ export default function AccueilView({
                 )}
               </button>
 
-              {monLienDansEquipe?.isCoach ? (
+              {isCoachOfEquipe ? (
                 <button
                   type="button"
                   onClick={handleToggleEquipeAccess}
@@ -310,8 +392,7 @@ export default function AccueilView({
             </div>
           </div>
 
-          {/* BLOC DEMANDES D'ADHÉSION EN ATTENTE (VISIBLE UNIQUEMENT PAR LE COACH) */}
-          {monLienDansEquipe?.isCoach && demandesEquipe?.length > 0 && (
+          {isCoachOfEquipe && demandesEquipe?.length > 0 && (
             <div className="mb-8 bg-amber-50 p-4 rounded-xl border border-amber-200 shadow-sm">
               <h3 className="font-bold text-amber-900 text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
                 ⏳ Demandes d'accès en attente ({demandesEquipe.length})
@@ -330,8 +411,7 @@ export default function AccueilView({
                         Poste 1 : <span className="font-medium text-gray-700">{demande.poste1}</span>
                         {demande.poste2 && demande.poste2 !== 'Polyvalent' && (
                           <>
-                            {' '}
-                            • Poste 2 : <span className="font-medium text-gray-700">{demande.poste2}</span>
+                            {' '}· Poste 2 : <span className="font-medium text-gray-700">{demande.poste2}</span>
                           </>
                         )}
                       </p>
@@ -362,18 +442,54 @@ export default function AccueilView({
           <div className="space-y-3 mb-8">
             {membresEquipe
               .filter(m => m.isCoach)
-              .map(membre => (
-                <div key={membre.id} className="bg-indigo-50 p-4 rounded-xl border border-indigo-100 flex justify-between items-center">
-                  <p className="font-bold text-indigo-900">
-                    {membre.prenom} {membre.nom}
-                  </p>
-                </div>
-              ))}
+              .map(membre => {
+                const canRemoveCoach =
+                  isCoachOfEquipe && membre.id !== user.uid && membre.id !== selectedEquipe.createurId;
+                return (
+                  <div
+                    key={membre.id}
+                    className={`bg-indigo-50 p-4 rounded-xl border border-indigo-100 flex justify-between items-center relative ${
+                      openMenuId === `staff-${membre.id}` ? 'z-40' : 'z-10'
+                    }`}
+                  >
+                    <p className="font-bold text-indigo-900">
+                      {membre.prenom} {membre.nom}
+                      {membre.id === selectedEquipe.createurId && (
+                        <span className="ml-2 text-[10px] bg-indigo-200 text-indigo-800 px-1.5 py-0.5 rounded font-bold">
+                          Créateur
+                        </span>
+                      )}
+                    </p>
+                    {canRemoveCoach && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setOpenMenuId(openMenuId === `staff-${membre.id}` ? null : `staff-${membre.id}`)}
+                          className="p-1.5 text-indigo-400 hover:bg-indigo-100 rounded-lg"
+                        >
+                          <MoreVertical size={18} />
+                        </button>
+                        {openMenuId === `staff-${membre.id}` && (
+                          <div className="absolute right-0 top-9 w-48 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden py-1 z-50">
+                            <button
+                              type="button"
+                              onClick={() => handleDemoteCoach(membre)}
+                              className="w-full text-left px-4 py-3 text-sm text-red-600 hover:bg-red-50"
+                            >
+                              {membre.isJoueur ? 'Retirer le rôle coach' : 'Retirer du staff'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </div>
 
           <div className="flex justify-between items-center mb-3">
             <h3 className="font-bold text-gray-800 text-lg">Effectif</h3>
-            {monLienDansEquipe?.isCoach && !monLienDansEquipe?.isJoueur && (
+            {isCoachOfEquipe && !monLienDansEquipe?.isJoueur && (
               <button
                 onClick={() => {
                   setPendingJoinEquipe({
@@ -381,17 +497,12 @@ export default function AccueilView({
                     nom: selectedEquipe.nom,
                     accesControle: false,
                     isSelfCoachJoin: true,
-                    membreDocId: monLienDansEquipe.membreDocId
+                    membreDocId: monLienDansEquipe?.membreDocId || null
                   });
                   setOnboardingStats({
-                    poste1: monLienDansEquipe.posteEquipe || 'Polyvalent',
+                    poste1: monLienDansEquipe?.posteEquipe || 'Polyvalent',
                     poste2: 'Polyvalent',
-                    attaque: 5,
-                    reception: 5,
-                    passe: 5,
-                    bloc: 5,
-                    defense: 5,
-                    service: 5
+                    ...DEFAULT_STATS
                   });
                   setShowOnboardingModal(true);
                 }}
@@ -418,14 +529,14 @@ export default function AccueilView({
                     </p>
                     <div className="flex items-center gap-2 mt-0.5">
                       <p className="text-xs text-gray-500">{membre.coachPoste || membre.posteEquipe}</p>
-                      {monLienDansEquipe?.isCoach && membre.coachStats && (
+                      {isCoachOfEquipe && membre.coachStats && (
                         <span className="text-[10px] bg-indigo-50 text-indigo-600 font-bold px-1.5 py-0.5 rounded border border-indigo-100">
                           Noté coach
                         </span>
                       )}
                     </div>
                   </div>
-                  {monLienDansEquipe?.isCoach && (
+                  {isCoachOfEquipe && (
                     <div className="relative">
                       <button
                         onClick={() => setOpenMenuId(openMenuId === membre.id ? null : membre.id)}
@@ -445,7 +556,7 @@ export default function AccueilView({
                             onClick={() => handlePromote(membre, 'Coach')}
                             className="w-full text-left px-4 py-3 text-sm text-gray-700 hover:bg-indigo-50"
                           >
-                            👑 Coach uniquement
+                            👑 {membre.isCoach ? 'Retirer du terrain (coach seul)' : 'Coach uniquement'}
                           </button>
                           {!membre.isCoach && (
                             <button
@@ -455,18 +566,22 @@ export default function AccueilView({
                               👑 Coach + Joueur
                             </button>
                           )}
-                          <button
-                            onClick={() => handleRemove(membre)}
-                            className="w-full text-left px-4 py-3 text-sm text-red-600"
-                          >
-                            ❌ Retirer
-                          </button>
-                          <button
-                            onClick={() => handleBan(membre, 7)}
-                            className="w-full text-left px-4 py-3 text-sm text-white bg-red-600 hover:bg-red-700 font-bold"
-                          >
-                            ⛔ Bannir (7 jours)
-                          </button>
+                          {!membre.isCoach && membre.id !== user.uid && (
+                            <>
+                              <button
+                                onClick={() => handleRemove(membre)}
+                                className="w-full text-left px-4 py-3 text-sm text-red-600 hover:bg-red-50"
+                              >
+                                ❌ Retirer
+                              </button>
+                              <button
+                                onClick={() => handleBan(membre, 7)}
+                                className="w-full text-left px-4 py-3 text-sm text-white bg-red-600 hover:bg-red-700 font-bold"
+                              >
+                                ⛔ Bannir (7 jours)
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -475,7 +590,7 @@ export default function AccueilView({
               ))}
           </div>
 
-          {monLienDansEquipe?.isCoach && bannisEquipe?.length > 0 && (
+          {isCoachOfEquipe && bannisEquipe?.length > 0 && (
             <div className="mt-8 mb-10 bg-red-50 p-4 rounded-xl border border-red-200">
               <h3 className="font-bold text-red-800 text-sm uppercase tracking-wider mb-3">
                 Membres suspendus ({bannisEquipe.length})
@@ -507,7 +622,6 @@ export default function AccueilView({
             </div>
           )}
 
-          {/* BOUTON QUITTER L'ÉQUIPE (JOUEUR) */}
           {monLienDansEquipe?.isJoueur && (
             <div className="mt-8 pt-6 border-t border-gray-200 mb-6">
               <button
@@ -522,7 +636,6 @@ export default function AccueilView({
         </div>
       )}
 
-      {/* MODALE DE RENOMMAGE D'ÉQUIPE (STRUCTURE) */}
       {renamingEquipe && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 relative animate-fade-in">
@@ -564,7 +677,56 @@ export default function AccueilView({
         </div>
       )}
 
-      {/* BOUTON + FLOTTANT GLOBAL */}
+      {renamingStructure && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 relative animate-fade-in">
+            <button
+              type="button"
+              onClick={() => setRenamingStructure(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+            >
+              <X size={20} />
+            </button>
+            <h3 className="text-lg font-bold text-gray-800 mb-4">Renommer la structure</h3>
+            <form
+              onSubmit={async e => {
+                e.preventDefault();
+                if (!newStructureName.trim()) return;
+                await handleRenameStructure(renamingStructure.id, newStructureName);
+                setRenamingStructure(null);
+                setNewStructureName('');
+              }}
+              className="space-y-4"
+            >
+              <input
+                type="text"
+                value={newStructureName}
+                onChange={e => setNewStructureName(e.target.value)}
+                placeholder="Nouveau nom de la structure..."
+                className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm font-bold focus:border-blue-500 outline-none"
+                required
+                autoFocus
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRenamingStructure(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-gray-100 text-gray-700 font-bold text-sm hover:bg-gray-200"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-sm hover:bg-blue-700"
+                >
+                  Enregistrer
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {currentView !== 'detail_equipe' && (
         <button
           onClick={() => {

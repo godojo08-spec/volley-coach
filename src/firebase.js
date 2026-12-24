@@ -1,7 +1,14 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
-import { getMessaging, getToken, isSupported } from "firebase/messaging";
+import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
+
+export async function listenForegroundMessages(callback) {
+  const supported = await isSupported();
+  if (!supported) return () => {};
+  const messaging = getMessaging(app);
+  return onMessage(messaging, callback);
+}
 
 const firebaseConfig = {
   apiKey: "AIzaSyACU5EOpmrelbqigXxUcaMgswqZrx3Acdo",

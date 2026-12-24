@@ -292,7 +292,13 @@ export default function GenerateurView({
                     min="2"
                     max="10"
                     value={algoConfig.numTeams}
-                    onChange={e => setAlgoConfig({ ...algoConfig, numTeams: parseInt(e.target.value) || 2 })}
+                    onChange={e =>
+                      setAlgoConfig({ ...algoConfig, numTeams: e.target.value === '' ? '' : parseInt(e.target.value, 10) })
+                    }
+                    onBlur={() => {
+                      const clamped = Math.min(10, Math.max(2, Number(algoConfig.numTeams) || 2));
+                      setAlgoConfig({ ...algoConfig, numTeams: clamped });
+                    }}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-gray-50 text-lg font-bold"
                   />
                 </div>
@@ -342,7 +348,13 @@ export default function GenerateurView({
             )}
           </div>
           <button
-            onClick={() => setAlgoStep(4)}
+            onClick={() => {
+              if (algoMode !== 'match') {
+                const clamped = Math.min(10, Math.max(2, Number(algoConfig.numTeams) || 2));
+                setAlgoConfig(prev => ({ ...prev, numTeams: clamped }));
+              }
+              setAlgoStep(4);
+            }}
             className="w-full bg-indigo-600 text-white font-bold py-4 rounded-xl shadow-md flex items-center justify-center gap-2"
           >
             <Wand2 size={20} /> Lancer ({poolOfPlayers.length} joueurs)

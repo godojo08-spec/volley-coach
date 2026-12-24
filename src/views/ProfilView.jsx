@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { User, Trash2, AlertTriangle, X, Bell, BellOff } from 'lucide-react';
+import { POSTES } from '../constants/volley';
 
 export default function ProfilView({
   messageProfil,
   photoUrl,
+  setPhotoUrl,
   isEditingProfile,
   setIsEditingProfile,
   handlePhotoUpload,
@@ -19,18 +21,32 @@ export default function ProfilView({
   notifLoading,
   notifMessage,
   handleEnableNotifications,
-  handleDisableNotifications
+  handleDisableNotifications,
+  isNotifActive,
+  setPoste
 }) {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [backupProfile, setBackupProfile] = useState(null);
 
-  const isNotifActive =
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission === 'granted' &&
-    Boolean(localStorage.getItem('volleyCoachFcmToken'));
+
+  const startEditing = () => {
+    setBackupProfile({ prenom, nom, poste, photoUrl });
+    setIsEditingProfile(true);
+  };
+
+  const cancelEditing = () => {
+    if (backupProfile) {
+      setPrenom(backupProfile.prenom);
+      setNom(backupProfile.nom);
+      if (setPoste) setPoste(backupProfile.poste);
+      if (setPhotoUrl) setPhotoUrl(backupProfile.photoUrl);
+    }
+    setBackupProfile(null);
+    setIsEditingProfile(false);
+  };
 
   const onConfirmDelete = async () => {
     if (confirmText !== 'SUPPRIMER') return;
@@ -43,12 +59,18 @@ export default function ProfilView({
     }
   };
 
+  const getProfilMessageClass = msg => {
+    if (msg.startsWith('✅')) return 'bg-green-100 text-green-700 border border-green-200';
+    if (msg.startsWith('⚠️')) return 'bg-amber-50 text-amber-800 border border-amber-200';
+    return 'bg-red-50 text-red-700 border border-red-200';
+  };
+
   return (
     <div className="animate-fade-in p-4 relative min-h-screen pb-24">
       <h1 className="text-2xl font-bold text-gray-800 mb-6">Mon Profil</h1>
 
       {messageProfil && (
-        <div className="p-3 rounded-lg text-sm font-medium mb-4 text-center bg-green-100 text-green-700">
+        <div className={`p-3 rounded-lg text-sm font-medium mb-4 text-center ${getProfilMessageClass(messageProfil)}`}>
           {messageProfil}
         </div>
       )}
@@ -80,7 +102,7 @@ export default function ProfilView({
           <div>
             <div className="flex justify-between items-center mb-5">
               <h2 className="text-lg font-bold text-gray-800">Mes informations</h2>
-              <button onClick={() => setIsEditingProfile(true)} className="text-indigo-600 font-bold text-sm">
+              <button onClick={startEditing} className="text-indigo-600 font-bold text-sm">
                 Modifier
               </button>
             </div>
@@ -91,6 +113,7 @@ export default function ProfilView({
                   {prenom || '-'} {nom || '-'}
                 </p>
               </div>
+
               <div>
                 <p className="text-xs text-gray-400 font-bold uppercase tracking-wider">Poste</p>
                 <p className="font-medium text-gray-800">{poste || 'Non renseigné'}</p>
@@ -121,9 +144,30 @@ export default function ProfilView({
                 required
               />
             </div>
-            <button type="submit" className="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg">
-              Enregistrer
-            </button>
+            <div>
+              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Poste principal</label>
+              <select
+                value={poste}
+                onChange={e => setPoste && setPoste(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white text-sm font-medium"
+              >
+                {POSTES.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={cancelEditing}
+                className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3 rounded-lg transition-colors"
+              >
+                Annuler
+              </button>
+              <button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg">
+                Enregistrer
+              </button>
+            </div>
           </form>
         )}
       </div>
@@ -212,7 +256,6 @@ export default function ProfilView({
         </button>
       </div>
 
-      {/* MODALE DE CONFIRMATION DE SUPPRESSION */}
       {showDeleteModal && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 relative animate-fade-in">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Info,
   ArrowLeftRight,
@@ -27,6 +27,128 @@ const serializeLayout = (teamsArr, benchArr) =>
     bench: (benchArr || []).map(p => (p ? p.id : null))
   });
 
+const normalizeTeams = (teamsArr, mode, config) => {
+  const minLen = mode === 'match' ? 7 : Number(config?.playersPerTeam) || 6;
+  return (teamsArr || []).map(team =>
+    Array.from({ length: Math.max((team || []).length, minLen) }, (_, idx) => team?.[idx] ?? null)
+  );
+};
+
+const getPlayerAvg = p => {
+  const vals = Object.values(p?.stats || {});
+  return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 5;
+};
+
+const getShortRole = longRole => {
+  if (!longRole) return 'Polyvalent';
+  if (longRole.includes('Passeur')) return 'P';
+  if (longRole.includes('Pointu')) return 'Pt';
+  if (longRole.includes('R4')) return 'R4';
+  if (longRole.includes('Central')) return 'C';
+  if (longRole.includes('Libéro')) return 'L';
+  return 'Polyvalent';
+};
+
+// Hors du composant TeamGenerator : reprend le corps actuel de generateTeams, sans setState ni setTimeout
+function computeGeneratedTeams(mode, players, config) {
+  let generatedTeams = [];
+  let leftover = [];
+
+  if (mode === 'aléatoire') {
+    const shuffled = [...players];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    generatedTeams = Array.from({ length: config.numTeams }, () => []);
+    shuffled.forEach(p => {
+      let targetIdx = -1;
+      let minLen = config.playersPerTeam;
+      generatedTeams.forEach((t, idx) => {
+        if (t.length < minLen) {
+          minLen = t.length;
+          targetIdx = idx;
+        }
+      });
+      if (targetIdx !== -1) generatedTeams[targetIdx].push(p);
+      else leftover.push(p);
+    });
+  } else if (mode === 'loisir') {
+    const sortedPlayers = [...players].sort((a, b) => getPlayerAvg(b) - getPlayerAvg(a));
+    generatedTeams = Array.from({ length: config.numTeams }, () => []);
+    let playerCounter = 0;
+    sortedPlayers.forEach(p => {
+      if (playerCounter < config.numTeams * config.playersPerTeam) {
+        const teamIndex =
+          Math.floor(playerCounter / config.numTeams) % 2 === 0
+            ? playerCounter % config.numTeams
+            : config.numTeams - 1 - (playerCounter % config.numTeams);
+        generatedTeams[teamIndex].push(p);
+        playerCounter++;
+      } else {
+        leftover.push(p);
+      }
+    });
+  } else if (mode === 'entrainement') {
+    const roleOrder = ['P', 'L', 'C', 'R4', 'Pt', 'Polyvalent'];
+    const sortedByRoleAndLevel = [...players].sort((a, b) => {
+      const rA = roleOrder.indexOf(getShortRole(a.posteEquipe));
+      const rB = roleOrder.indexOf(getShortRole(b.posteEquipe));
+      if (rA !== rB) return rA - rB;
+      return getPlayerAvg(b) - getPlayerAvg(a);
+    });
+    generatedTeams = Array.from({ length: config.numTeams }, () => []);
+    let playerCounter = 0;
+    sortedByRoleAndLevel.forEach(p => {
+      if (playerCounter < config.numTeams * config.playersPerTeam) {
+        const teamIndex =
+          Math.floor(playerCounter / config.numTeams) % 2 === 0
+            ? playerCounter % config.numTeams
+            : config.numTeams - 1 - (playerCounter % config.numTeams);
+        generatedTeams[teamIndex].push(p);
+        playerCounter++;
+      } else {
+        leftover.push(p);
+      }
+    });
+  } else if (mode === 'match') {
+    const matchRoles = ['P', 'R4', 'C', 'Pt', 'R4', 'L', 'C'];
+    const t1 = new Array(7).fill(null);
+    const availablePlayers = [...players].sort((a, b) => getPlayerAvg(b) - getPlayerAvg(a));
+
+    Object.keys(config.lockedRoles || {}).forEach(playerId => {
+      const forceRole = config.lockedRoles[playerId];
+      const pIndex = availablePlayers.findIndex(p => p.id === playerId);
+      if (pIndex !== -1) {
+        const p = availablePlayers[pIndex];
+        const t1Slot = matchRoles.findIndex((r, i) => r === forceRole && t1[i] === null);
+        if (t1Slot !== -1) t1[t1Slot] = p;
+        else leftover.push(p);
+        availablePlayers.splice(pIndex, 1);
+      }
+    });
+
+    t1.forEach((slot, idx) => {
+      if (slot === null) {
+        const neededRole = matchRoles[idx];
+        const bestMatchIdx = availablePlayers.findIndex(p => getShortRole(p.posteEquipe) === neededRole);
+        if (bestMatchIdx !== -1) {
+          t1[idx] = availablePlayers[bestMatchIdx];
+          availablePlayers.splice(bestMatchIdx, 1);
+        } else if (availablePlayers.length > 0) {
+          t1[idx] = availablePlayers[0];
+          availablePlayers.splice(0, 1);
+        }
+      }
+    });
+
+    generatedTeams = [t1];
+    leftover = [...leftover, ...availablePlayers];
+  }
+
+  return { teams: normalizeTeams(generatedTeams, mode, config), bench: leftover };
+}
+
 export default function TeamGenerator({
   mode,
   players,
@@ -38,128 +160,60 @@ export default function TeamGenerator({
   handleUpdateComposition,
   loadedComposition
 }) {
-  const [teams, setTeams] = useState([]);
-  const [bench, setBench] = useState([]);
+  const [teams, setTeams] = useState(() =>
+    loadedComposition ? normalizeTeams(loadedComposition.teams, mode, config) : []
+  );
+  const [bench, setBench] = useState(() =>
+    loadedComposition ? Array.from(loadedComposition.bench || [], p => p ?? null) : []
+  );
   const [selectedEntity, setSelectedEntity] = useState(null);
   const [swapMode, setSwapMode] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(() => !loadedComposition);
 
   const defaultTitle = `${formatModeLabel(mode)} - ${new Date().toLocaleDateString('fr-FR')}`;
-  const [compoTitle, setCompoTitle] = useState(loadedComposition?.titre || defaultTitle);
-  const [initialTitle, setInitialTitle] = useState(loadedComposition?.titre || defaultTitle);
-  const [initialSnapshot, setInitialSnapshot] = useState('');
+  const [compoTitle, setCompoTitle] = useState(() => loadedComposition?.titre || defaultTitle);
+  const [initialTitle, setInitialTitle] = useState(() => loadedComposition?.titre || defaultTitle);
+  const [initialSnapshot, setInitialSnapshot] = useState(() =>
+    loadedComposition
+      ? serializeLayout(
+          normalizeTeams(loadedComposition.teams, mode, config),
+          Array.from(loadedComposition.bench || [], p => p ?? null)
+        )
+      : ''
+  );
 
   // États de sauvegarde / modale
   const [showNameModal, setShowNameModal] = useState(false);
   const [modalTitle, setModalTitle] = useState('');
   const [isEditingInlineTitle, setIsEditingInlineTitle] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [saveFeedback, setSaveFeedback] = useState('');
-
+  const [saveFeedback, setSaveFeedback] = useState(null); // { type: 'success' | 'error', text: string } | null
+  const genTimerRef = useRef(null);
   const loadedId = loadedComposition?.id || null;
 
-  // ========================================================
-  // 1. LE CERVEAU MATHÉMATIQUE (OU CHARGEMENT COMPO SAUVEGARDÉE)
-  // ========================================================
-  useEffect(() => {
-    if (loadedComposition) {
-      const clonedTeams = (loadedComposition.teams || []).map(t => [...(t || [])]);
-      const clonedBench = [...(loadedComposition.bench || [])];
-      const title = loadedComposition.titre || defaultTitle;
-
-      setTeams(clonedTeams);
-      setBench(clonedBench);
-      setCompoTitle(title);
-      setInitialTitle(title);
-      setInitialSnapshot(serializeLayout(clonedTeams, clonedBench));
-      setIsGenerating(false);
-    } else {
-      generateTeams();
-    }
-  }, [mode, players, config, loadedId]);
-
-  const generateTeams = () => {
+  const generateTeams = useCallback(() => {
+    if (genTimerRef.current) clearTimeout(genTimerRef.current);
     setIsGenerating(true);
-    setSaveFeedback('');
-    let generatedTeams = [];
-    let leftover = [];
-
-    const getAvg = p => Object.values(p.stats).reduce((a, b) => a + b, 0) / 6;
-
-    const getShortRole = longRole => {
-      if (!longRole) return 'Polyvalent';
-      if (longRole.includes('Passeur')) return 'P';
-      if (longRole.includes('Pointu')) return 'Pt';
-      if (longRole.includes('R4')) return 'R4';
-      if (longRole.includes('Central')) return 'C';
-      if (longRole.includes('Libéro')) return 'L';
-      return 'Polyvalent';
-    };
-
-    if (mode === 'aléatoire') {
-      let shuffled = [...players].sort(() => Math.random() - 0.5);
-      generatedTeams = Array.from({ length: config.numTeams }, () => []);
-      shuffled.forEach(p => {
-        const smallestTeamIndex = generatedTeams.findIndex(t => t.length < config.playersPerTeam);
-        if (smallestTeamIndex !== -1) generatedTeams[smallestTeamIndex].push(p);
-        else leftover.push(p);
-      });
-    } else if (mode === 'loisir' || mode === 'entrainement') {
-      let sortedPlayers = [...players].sort((a, b) => getAvg(b) - getAvg(a));
-      generatedTeams = Array.from({ length: config.numTeams }, () => []);
-
-      let playerCounter = 0;
-      sortedPlayers.forEach(p => {
-        if (playerCounter < config.numTeams * config.playersPerTeam) {
-          const teamIndex =
-            Math.floor(playerCounter / config.numTeams) % 2 === 0
-              ? playerCounter % config.numTeams
-              : config.numTeams - 1 - (playerCounter % config.numTeams);
-          generatedTeams[teamIndex].push(p);
-          playerCounter++;
-        } else {
-          leftover.push(p);
-        }
-      });
-    } else if (mode === 'match') {
-      const matchRoles = ['P', 'R4', 'C', 'Pt', 'R4', 'L', 'C'];
-      let t1 = new Array(7).fill(null);
-      let availablePlayers = [...players].sort((a, b) => getAvg(b) - getAvg(a));
-
-      Object.keys(config.lockedRoles).forEach(playerId => {
-        const forceRole = config.lockedRoles[playerId];
-        const pIndex = availablePlayers.findIndex(p => p.id === playerId);
-        if (pIndex !== -1) {
-          const p = availablePlayers[pIndex];
-          const t1Slot = matchRoles.findIndex((r, i) => r === forceRole && t1[i] === null);
-          if (t1Slot !== -1) t1[t1Slot] = p;
-          else leftover.push(p);
-          availablePlayers.splice(pIndex, 1);
-        }
-      });
-
-      t1.forEach((slot, idx) => {
-        if (slot === null) {
-          const neededRole = matchRoles[idx];
-          const bestMatchIdx = availablePlayers.findIndex(p => getShortRole(p.posteEquipe) === neededRole);
-          if (bestMatchIdx !== -1) {
-            t1[idx] = availablePlayers[bestMatchIdx];
-            availablePlayers.splice(bestMatchIdx, 1);
-          } else if (availablePlayers.length > 0) {
-            t1[idx] = availablePlayers[0];
-            availablePlayers.splice(0, 1);
-          }
-        }
-      });
-
-      generatedTeams = [t1];
-      leftover = [...leftover, ...availablePlayers];
-    }
-
+    setSaveFeedback(null);
+    const { teams: generatedTeams, bench: leftover } = computeGeneratedTeams(mode, players, config);
     setTeams(generatedTeams);
     setBench(leftover);
-    setTimeout(() => setIsGenerating(false), 800);
-  };
+    genTimerRef.current = setTimeout(() => setIsGenerating(false), 800);
+  }, [mode, players, config]);
+
+  useEffect(() => {
+    if (!loadedId) {
+      genTimerRef.current = setTimeout(() => {
+        const { teams: generatedTeams, bench: leftover } = computeGeneratedTeams(mode, players, config);
+        setTeams(generatedTeams);
+        setBench(leftover);
+        setIsGenerating(false);
+      }, 800);
+    }
+    return () => {
+      if (genTimerRef.current) clearTimeout(genTimerRef.current);
+    };
+  }, [loadedId, mode, players, config]);
 
   // Détection des modifications par rapport à la configuration sauvegardée
   const currentSnapshot = serializeLayout(teams, bench);
@@ -175,34 +229,46 @@ export default function TeamGenerator({
       if (player) setSelectedEntity({ type, teamIndex, playerIndex, player });
       return;
     }
-    if (selectedEntity) {
-      const newTeams = teams.map(t => [...t]);
-      const newBench = [...bench];
+    if (!selectedEntity) return;
 
-      const playerA = selectedEntity.player;
-      const playerB = player;
+    // Évite de déplacer un joueur du banc vers le bouton "+ Poser" du même banc
+    if (selectedEntity.type === 'bench' && type === 'bench' && playerIndex >= bench.length) {
+      setSwapMode(false);
+      setSelectedEntity(null);
+      return;
+    }
 
-      if (selectedEntity.type === 'court') newTeams[selectedEntity.teamIndex][selectedEntity.playerIndex] = playerB;
-      if (selectedEntity.type === 'bench') newBench[selectedEntity.playerIndex] = playerB;
+    const newTeams = normalizeTeams(teams, mode, config);
+    const newBench = Array.from(bench, p => p ?? null);
+    const playerA = selectedEntity.player;
+    const playerB = player;
+
+    if (selectedEntity.type === 'bench' && type === 'court' && !playerB) {
+      // Compacte le banc au lieu de laisser une case null ("Vide")
+      newTeams[teamIndex][playerIndex] = playerA;
+      newBench.splice(selectedEntity.playerIndex, 1);
+    } else {
+      if (selectedEntity.type === 'court') newTeams[selectedEntity.teamIndex][selectedEntity.playerIndex] = playerB ?? null;
+      if (selectedEntity.type === 'bench') newBench[selectedEntity.playerIndex] = playerB ?? null;
 
       if (type === 'court') newTeams[teamIndex][playerIndex] = playerA;
       if (type === 'bench') newBench[playerIndex] = playerA;
-
-      setTeams(newTeams);
-      setBench(newBench);
-      setSwapMode(false);
-      setSelectedEntity(null);
-      setSaveFeedback('');
     }
+
+    setTeams(newTeams);
+    setBench(newBench);
+    setSwapMode(false);
+    setSelectedEntity(null);
+    setSaveFeedback(null);
   };
 
-  const showTempFeedback = text => {
-    setSaveFeedback(text);
-    setTimeout(() => setSaveFeedback(''), 3500);
+  const showTempFeedback = (text, type = 'success') => {
+    setSaveFeedback({ type, text });
+    setTimeout(() => setSaveFeedback(null), 4000);
   };
 
-  // Ouvre la petite modale pour nommer une nouvelle config (ou une copie)
   const openSaveNewModal = () => {
+    setSaveFeedback(null);
     setModalTitle(loadedComposition ? `${compoTitle} (copie)` : compoTitle || defaultTitle);
     setShowNameModal(true);
   };
@@ -212,13 +278,7 @@ export default function TeamGenerator({
     if (!handleSaveComposition) return;
     setIsSaving(true);
     const cleanTitle = modalTitle.trim() || defaultTitle;
-    const saved = await handleSaveComposition({
-      titre: cleanTitle,
-      mode,
-      config,
-      teams,
-      bench
-    });
+    const saved = await handleSaveComposition({ titre: cleanTitle, mode, config, teams, bench });
     setIsSaving(false);
     if (saved) {
       setShowNameModal(false);
@@ -226,7 +286,9 @@ export default function TeamGenerator({
       setInitialTitle(saved.titre);
       setInitialSnapshot(serializeLayout(teams, bench));
       setIsEditingInlineTitle(false);
-      showTempFeedback('✅ Configuration enregistrée !');
+      showTempFeedback('Configuration enregistrée !', 'success');
+    } else {
+      showTempFeedback('Erreur lors de la sauvegarde (taille dépassée ou réseau).', 'error');
     }
   };
 
@@ -248,7 +310,9 @@ export default function TeamGenerator({
       setInitialTitle(updated.titre);
       setInitialSnapshot(serializeLayout(teams, bench));
       setIsEditingInlineTitle(false);
-      showTempFeedback('✅ Configuration mise à jour !');
+      showTempFeedback('Configuration mise à jour !', 'success');
+    } else {
+      showTempFeedback('Erreur lors de la mise à jour (taille dépassée ou réseau).', 'error');
     }
   };
 
@@ -318,9 +382,21 @@ export default function TeamGenerator({
           {mode === 'match' ? "Composition d'Équipe (Match)" : "Équipes d'Entraînement"}
         </h2>
         {swapMode && (
-          <span className="bg-orange-100 text-orange-700 text-xs font-bold px-3 py-1 rounded-full animate-pulse">
-            Mode Échange actif
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="bg-orange-100 text-orange-700 text-xs font-bold px-3 py-1 rounded-full animate-pulse">
+              Mode Échange actif
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSwapMode(false);
+                setSelectedEntity(null);
+              }}
+              className="text-xs font-bold text-gray-500 hover:text-gray-800 underline"
+            >
+              Annuler
+            </button>
+          </div>
         )}
       </div>
 
@@ -383,7 +459,7 @@ export default function TeamGenerator({
               config={config}
             />
 
-            <TeamStatsCard players={teamPlayers.filter(p => p !== null)} mode={mode} />
+            <TeamStatsCard players={teamPlayers.filter(p => p !== null)} />
           </div>
         ))}
       </div>
@@ -419,8 +495,15 @@ export default function TeamGenerator({
       {handleSaveComposition && (
         <div className="mt-6 max-w-2xl mx-auto">
           {saveFeedback && (
-            <div className="mb-3 px-3 py-2 bg-green-50 border border-green-200 text-green-700 text-xs font-bold rounded-lg text-center flex items-center justify-center gap-1.5">
-              <Check size={14} /> {saveFeedback.replace('✅ ', '')}
+            <div
+              className={`mb-3 px-3 py-2 text-xs font-bold rounded-lg text-center flex items-center justify-center gap-1.5 border ${
+                saveFeedback.type === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-700'
+                  : 'bg-green-50 border-green-200 text-green-700'
+              }`}
+            >
+              {saveFeedback.type === 'success' ? <Check size={14} /> : <X size={14} />}
+              {saveFeedback.text}
             </div>
           )}
 
@@ -490,6 +573,11 @@ export default function TeamGenerator({
               Visible par tous les coachs des structures concernées ({formatModeLabel(mode)}
               {displayedTeamsLabel ? ` • ${displayedTeamsLabel}` : ''}).
             </p>
+            {saveFeedback?.type === 'error' && (
+              <div className="mb-3 px-3 py-2 text-xs font-bold rounded-lg bg-red-50 border border-red-200 text-red-700 text-center">
+                {saveFeedback.text}
+              </div>
+            )}
 
             <form onSubmit={handleConfirmSaveNew} className="space-y-4">
               <div>
@@ -548,7 +636,7 @@ export default function TeamGenerator({
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 mb-6">
-              {Object.entries(selectedEntity.player.stats).map(([key, value]) => (
+              {Object.entries(selectedEntity.player.stats || {}).map(([key, value]) => (
                 <div key={key} className="bg-gray-50 p-2 rounded-lg border border-gray-100 flex justify-between items-center">
                   <span className="text-xs font-bold text-gray-600 capitalize">{key}</span>
                   <span
@@ -591,7 +679,7 @@ function Court({ players, teamIndex, onClickSlot, selectedEntity, swapMode, mode
         { top: '25%', left: '15%', role: 'Pt' },
         { top: '80%', left: '15%', role: 'R4' },
         { top: '80%', left: '50%', role: 'L' },
-        { top: '15%', left: '0%', role: 'C' }
+        { top: '53%', left: '18%', role: 'C' }
       ];
     if (count === 4)
       return [
@@ -664,7 +752,7 @@ function PlayerNode({ player, roleTerrain, isSelected, swapMode, onClick }) {
   const roleColors = { P: 'bg-blue-500', Pt: 'bg-red-500', R4: 'bg-green-500', C: 'bg-yellow-500', L: 'bg-purple-500' };
   const color = roleColors[displayRole] || 'bg-gray-500';
 
-  const average = player ? (Object.values(player.stats).reduce((a, b) => a + b, 0) / 6).toFixed(1) : 0;
+  const average = player ? getPlayerAvg(player).toFixed(1) : 0;
   const isBeta = player && player.id && player.id.length < 10;
 
   let avatarContent;
@@ -725,44 +813,45 @@ function PlayerNode({ player, roleTerrain, isSelected, swapMode, onClick }) {
 // ========================================================
 // CALCULATEUR DE STATS DE L'ÉQUIPE
 // ========================================================
-function TeamStatsCard({ players, mode }) {
+function TeamStatsCard({ players }) {
   if (!players || players.length === 0) return null;
 
+  const getRole = p => p?.posteEquipe || '';
+
   const getAttackAvg = () => {
-    const list = players.filter(p => !p.posteEquipe.includes('Libéro'));
+    const list = players.filter(p => !getRole(p).includes('Libéro'));
     if (list.length === 0) return 5;
-    return list.reduce((acc, p) => acc + (p.stats.attaque || 5), 0) / list.length;
+    return list.reduce((acc, p) => acc + (p.stats?.attaque ?? 5), 0) / list.length;
   };
 
   const getReceptionAvg = () => {
     const list = players.filter(
-      p => p.posteEquipe.includes('R4') || p.posteEquipe.includes('Libéro') || p.posteEquipe.includes('Polyvalent')
+      p => getRole(p).includes('R4') || getRole(p).includes('Libéro') || getRole(p).includes('Polyvalent')
     );
-    if (list.length === 0) return players.reduce((acc, p) => acc + (p.stats.reception || 5), 0) / players.length;
-    return list.reduce((acc, p) => acc + (p.stats.reception || 5), 0) / list.length;
+    if (list.length === 0) return players.reduce((acc, p) => acc + (p.stats?.reception ?? 5), 0) / players.length;
+    return list.reduce((acc, p) => acc + (p.stats?.reception ?? 5), 0) / list.length;
   };
 
   const getPasseWeightedAvg = () => {
     let totalScore = 0;
     let totalWeight = 0;
     players.forEach(p => {
-      const isPasseur = p.posteEquipe.includes('Passeur');
-      const weight = isPasseur ? 3 : 1;
-      totalScore += (p.stats.passe || 5) * weight;
+      const weight = getRole(p).includes('Passeur') ? 3 : 1;
+      totalScore += (p.stats?.passe ?? 5) * weight;
       totalWeight += weight;
     });
     return totalWeight > 0 ? totalScore / totalWeight : 5;
   };
 
   const getServiceAvg = () => {
-    const list = players.filter(p => !p.posteEquipe.includes('Libéro'));
+    const list = players.filter(p => !getRole(p).includes('Libéro'));
     if (list.length === 0) return 5;
-    return list.reduce((acc, p) => acc + (p.stats.service || 5), 0) / list.length;
+    return list.reduce((acc, p) => acc + (p.stats?.service ?? 5), 0) / list.length;
   };
 
   const getDefenseBlocAvg = () => {
-    const sumBloc = players.reduce((acc, p) => acc + (p.stats.bloc || 5), 0);
-    const sumDef = players.reduce((acc, p) => acc + (p.stats.defense || 5), 0);
+    const sumBloc = players.reduce((acc, p) => acc + (p.stats?.bloc ?? 5), 0);
+    const sumDef = players.reduce((acc, p) => acc + (p.stats?.defense ?? 5), 0);
     return (sumBloc / players.length + sumDef / players.length) / 2;
   };
 

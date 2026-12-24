@@ -8,11 +8,6 @@ self.addEventListener('activate', event => {
   event.waitUntil(self.clients.claim());
 });
 
-// Laisse passer toutes les requêtes vers le réseau pour récupérer immédiatement les mises à jour Vercel
-self.addEventListener('fetch', event => {
-  event.respondWith(fetch(event.request));
-});
-
 /**
  * Se déclenche dès qu'une notification Push arrive sur le téléphone,
  * même lorsque l'application Volley Coach est fermée.
@@ -72,5 +67,20 @@ self.addEventListener('notificationclick', event => {
         return self.clients.openWindow(targetUrl);
       }
     })
+  );
+});
+
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith(self.location.origin)) return;
+
+  event.respondWith(
+    fetch(event.request).catch(
+      () =>
+        new Response('Hors ligne : reconnecte-toi pour utiliser Volley Coach.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        })
+    )
   );
 });
