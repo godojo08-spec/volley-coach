@@ -679,7 +679,7 @@ function Court({ players, teamIndex, onClickSlot, selectedEntity, swapMode, mode
         { top: '25%', left: '15%', role: 'Pt' },
         { top: '80%', left: '15%', role: 'R4' },
         { top: '80%', left: '50%', role: 'L' },
-        { top: '53%', left: '18%', role: 'C' }
+        { top: '50%', left: '98%', role: 'C' }
       ];
     if (count === 4)
       return [
